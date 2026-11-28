@@ -98,9 +98,14 @@ if ! git merge --no-ff upstream/develop -m 'merge upstream develop'; then
     echo 'Follow FORK.md. Preserve required fork behavior; do not discard fork commits or rewrite develop.'
   } >>"$GITHUB_STEP_SUMMARY"
 
-  ensure_label
-  number=$(tracking_issue_number)
-  known=$(tracking_issue_signature)
+  # Bookkeeping may be unavailable: a fork can have Issues disabled. It must never
+  # replace the conflict report, so every step is conditional and the summary records
+  # what could not be written.
+  if ! ensure_label; then
+    echo "The \`$label\` label could not be created, so a tracking issue may stay unlabeled." >>"$GITHUB_STEP_SUMMARY"
+  fi
+  number=$(tracking_issue_number) || number=none
+  known=$(tracking_issue_signature) || known=
   if [[ "${GITHUB_EVENT_NAME:-}" == schedule && -n "$known" && "$known" == "$signature" ]]; then
     {
       printf 'Unchanged since issue #%s: upstream %s still conflicts in %s file(s). No new report was published and no notification was sent.\n' \
@@ -135,13 +140,21 @@ if ! git merge --no-ff upstream/develop -m 'merge upstream develop'; then
   } >"$body"
 
   if [[ "$number" == none ]]; then
-    gh issue create --repo "$GH_REPO" --label "$label" \
-      --title "upstream sync blocked at ${upstream:0:12}: ${#files[@]} file(s) conflict" --body-file "$body"
-    where="opened a tracking issue"
+    if gh issue create --repo "$GH_REPO" --label "$label" \
+      --title "upstream sync blocked at ${upstream:0:12}: ${#files[@]} file(s) conflict" --body-file "$body"; then
+      where="opened a tracking issue"
+    else
+      where="no tracking issue could be opened"
+      echo "The blocked state could not be recorded in a tracking issue (repository Issues may be disabled), so this conflict is reported again on the next scheduled run." >>"$GITHUB_STEP_SUMMARY"
+    fi
   else
-    gh issue edit "$number" --repo "$GH_REPO" --body-file "$body"
-    printf 'Tracking issue #%s now describes the current conflict state.\n' "$number" >>"$GITHUB_STEP_SUMMARY"
-    where="tracking issue #$number was updated"
+    if gh issue edit "$number" --repo "$GH_REPO" --body-file "$body"; then
+      printf 'Tracking issue: #%s (%s)\n' "$number" "$label" >>"$GITHUB_STEP_SUMMARY"
+      where="tracking issue #$number was updated"
+    else
+      where="tracking issue #$number could not be updated"
+      echo "Tracking issue #$number could not be updated (repository Issues may be disabled), so this conflict is reported again on the next scheduled run." >>"$GITHUB_STEP_SUMMARY"
+    fi
   fi
   printf '::error title=Upstream sync blocked::%s file(s) conflict with upstream %s; %s\n' \
     "${#files[@]}" "${upstream:0:12}" "$where"

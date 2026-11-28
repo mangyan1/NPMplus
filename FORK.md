@@ -55,6 +55,9 @@ script refreshes ZoeyVid's `develop` tracking ref and prepares a merge on
   green, so one known conflict cannot send a notification once per day. A changed
   signature, and any manual run, reports again on that same issue. Once upstream is
   mergeable again the run closes it.
+  This tracking needs Issues enabled on the fork, which forks are created without.
+  If the issue cannot be read or written, the run records that in its summary and
+  keeps reporting the conflict rather than going quiet.
 - The workflow does not auto-merge, deploy, or create a release. Its only issue
   writes are that single tracking issue in this fork; it never writes to the upstream
   repository. Check the job summary when a run is red.

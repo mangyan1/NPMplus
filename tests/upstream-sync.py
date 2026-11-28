@@ -109,6 +109,9 @@ elif args[:2] == ["label", "create"]:
     assert args[2] == "upstream-sync" and flag("--color") and flag("--description"), args
     state["labels"].append(args[2])
     save()
+elif args[0] == "issue" and os.environ.get("GH_TEST_ISSUES_DISABLED") == "1":
+    print("the 'fork' repository has disabled issues", file=sys.stderr)
+    raise SystemExit(1)
 elif args[:2] == ["issue", "list"]:
     assert flag("--search") == "label:upstream-sync state:open", args
     open_issues = [issue for issue in state["issues"] if issue["state"] == "open"]
@@ -336,6 +339,17 @@ else:
         for needle in ("shared.txt", self.upstream_tip, "upstream-sync:", "FORK.md"):
             self.assertIn(needle, body)
         self.assertIn("::error", result.stdout)
+
+    def test_disabled_issues_still_reports_the_conflict(self):
+        self.diverge(conflict=True)
+        result = self.run_sync(GITHUB_EVENT_NAME="schedule", GH_TEST_ISSUES_DISABLED="1")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("::error", result.stdout)
+        self.assertEqual(self.published(), [["label", "create"], ["issue", "create"]])
+        self.assertEqual(self.issues(), [])
+        summary = (self.root / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("shared.txt", summary)
+        self.assertIn("could not be recorded in a tracking issue", summary)
 
     def test_identical_scheduled_conflict_is_not_reported_twice(self):
         self.diverge(conflict=True)
