@@ -48,7 +48,7 @@ const internalBackupCodes = {
 		const replace = async (trx) => {
 			await codesOf(userId, trx).delete();
 			for (const secret of hashed) {
-				await authModel.query(trx).insert({ user_id: userId, type: "backup_code", secret, meta: {} });
+				await authModel.query(trx).insert({ user_id: userId, type: "backup_code", secret });
 			}
 		};
 		await (transaction ? replace(transaction) : authModel.transaction(replace));

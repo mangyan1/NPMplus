@@ -7,7 +7,7 @@ import Modal from "react-bootstrap/Modal";
 import {
 	AccessFields,
 	Button,
-	CommandOutput,
+	CodeBlock,
 	createUiLocation,
 	DirectoryField,
 	DomainNamesField,
@@ -56,7 +56,7 @@ const ProxyHostModal = EasyModal.create(({ id, isClone, visible, remove, close, 
 				createUiLocation({
 					...location,
 					forwardPort: location.forwardPort || "",
-					advancedConfig: stripAdminConfig ? "" : location.advancedConfig,
+					npmplusLocationConfig: stripAdminConfig ? "" : location.npmplusLocationConfig,
 					npmplusAccessListIds: accessLists.map((accessList) => accessList.id),
 				}),
 			),
@@ -100,12 +100,12 @@ const ProxyHostModal = EasyModal.create(({ id, isClone, visible, remove, close, 
 			id: id === "new" || isClone ? undefined : id,
 			...values,
 			npmplusAccessListIds: globalAclIds,
-			forwardPort: values.forwardPort || 0,
+			forwardPort: values.forwardPort || null,
 			locations: values.locations
 				.filter((location) => location.path.trim())
 				.map(({ uiKey, ...location }) => ({
 					...location,
-					forwardPort: location.forwardPort || 0,
+					forwardPort: location.forwardPort || null,
 					npmplusAccessListIds:
 						location.npmplusAccessListType === "custom" ? location.npmplusAccessListIds : [],
 				})),
@@ -120,7 +120,7 @@ const ProxyHostModal = EasyModal.create(({ id, isClone, visible, remove, close, 
 				setFieldValue("certificateId", err.payload.error.certificate_id);
 			}
 			if (err.payload?.error?.output) {
-				setErrorMsg(<CommandOutput output={err.payload.error.output} />);
+				setErrorMsg(<CodeBlock code={err.payload.error.output} />);
 			} else {
 				setErrorMsg(<T id={err.message} />);
 			}
@@ -289,7 +289,7 @@ const ProxyHostModal = EasyModal.create(({ id, isClone, visible, remove, close, 
 													<div className="col-md">
 														<Field
 															name="forwardPort"
-															validate={(value) => validateNumber(value, -1, 65535)}
+															validate={(value) => validateNumber(value, 65535)}
 														>
 															{({ field, form, meta }) => (
 																<div className="mb-3">
@@ -306,7 +306,10 @@ const ProxyHostModal = EasyModal.create(({ id, isClone, visible, remove, close, 
 																			{ id: "example" },
 																			{ value: "8081" },
 																		)}
-																		disabled={form.values.forwardScheme === "path"}
+																		disabled={
+																			form.values.forwardScheme === "path" ||
+																			form.values.forwardHost.startsWith("cu_")
+																		}
 																		{...field}
 																	/>
 
@@ -325,7 +328,9 @@ const ProxyHostModal = EasyModal.create(({ id, isClone, visible, remove, close, 
 															<button
 																type="button"
 																className="btn p-0"
-																title={intl.formatMessage({ id: "nginx-config.label" })}
+																title={intl.formatMessage({
+																	id: "nginx-config.location.label",
+																})}
 																onClick={() => setAdvVisible((prev) => !prev)}
 															>
 																<IconSettings size={20} />
@@ -699,18 +704,21 @@ const ProxyHostModal = EasyModal.create(({ id, isClone, visible, remove, close, 
 													(!canManage && values?.npmplusLocationConfig?.trim())) && (
 													<div className="">
 														<Field name="npmplusLocationConfig">
-															{({ field }) => (
-																<textarea
-																	className="form-control font-monospace"
-																	spellCheck={false}
-																	placeholder={intl.formatMessage({
-																		id: "nginx-config.placeholder",
-																	})}
-																	rows={8}
-																	disabled={!currentUser?.npmplusIsAdmin}
-																	{...field}
-																/>
-															)}
+															{({ field }) =>
+																currentUser?.npmplusIsAdmin ? (
+																	<textarea
+																		className="form-control font-monospace"
+																		spellCheck={false}
+																		placeholder={intl.formatMessage({
+																			id: "nginx-config.placeholder",
+																		})}
+																		rows={8}
+																		{...field}
+																	/>
+																) : (
+																	<CodeBlock code={field.value} />
+																)
+															}
 														</Field>
 													</div>
 												)}

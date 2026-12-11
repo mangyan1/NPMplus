@@ -215,6 +215,20 @@ export default {
 	},
 
 	/**
+	 * @param {Access} access
+	 * @returns {Promise}
+	 */
+	revoke: async (access) => {
+		const user = await userModel.query().findById(access.token.getUserId());
+		if (!user) return;
+
+		await userModel
+			.query()
+			.findById(user.id)
+			.patch({ npmplus_revoked_sessions: [...user.npmplus_revoked_sessions, access.token.getSessionId()] });
+	},
+
+	/**
 	 * Verify TOTP code and return full token
 	 * @param {string} challengeToken
 	 * @param {string} code

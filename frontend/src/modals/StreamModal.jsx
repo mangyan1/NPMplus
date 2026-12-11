@@ -4,7 +4,7 @@ import { Alert } from "react-bootstrap";
 import Modal from "react-bootstrap/Modal";
 import {
 	Button,
-	CommandOutput,
+	CodeBlock,
 	DirectoryField,
 	Loading,
 	NginxConfigField,
@@ -33,8 +33,8 @@ const udpOnlyValues = ({
 	udpForwarding: true,
 	...(values.npmplusProxyProtocolForwarding === 1 && { npmplusProxyProtocolForwarding: 2 }),
 	npmplusProxyTls: false,
-	certificateId: 0,
-	npmplusMtlsCertificateId: 0,
+	certificateId: null,
+	npmplusMtlsCertificateId: null,
 	npmplusMtlsVerifyClientOptional: false,
 });
 
@@ -65,7 +65,7 @@ const StreamModal = EasyModal.create(({ id, isClone, visible, remove, close, for
 				setFieldValue("certificateId", err.payload.error.certificate_id);
 			}
 			if (err.payload?.error?.output) {
-				setErrorMsg(<CommandOutput output={err.payload.error.output} />);
+				setErrorMsg(<CodeBlock code={err.payload.error.output} />);
 			} else {
 				setErrorMsg(<T id={err.message} />);
 			}
@@ -253,6 +253,9 @@ const StreamModal = EasyModal.create(({ id, isClone, visible, remove, close, for
 																		placeholder={intl.formatMessage(
 																			{ id: "example" },
 																			{ value: "8081" },
+																		)}
+																		disabled={values.forwardingHost.startsWith(
+																			"cu_",
 																		)}
 																		{...field}
 																	/>

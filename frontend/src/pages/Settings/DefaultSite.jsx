@@ -18,12 +18,9 @@ export default function DefaultSite() {
 		const payload = {
 			id: "default-site",
 			value: values.value,
-			meta: {
-				// keep the other choices so switching back does not discard them
-				redirect: values.redirect || undefined,
-				html: values.html || undefined,
-				status: values.status || undefined,
-			},
+			npmplusRedirect: values.value === "redirect" ? values.redirect : undefined,
+			npmplusHtml: values.value === "html" ? values.html : undefined,
+			npmplusStatus: values.value === "html" ? values.status || null : undefined,
 		};
 
 		try {
@@ -60,9 +57,9 @@ export default function DefaultSite() {
 		<Formik
 			initialValues={{
 				value: data?.value,
-				redirect: data?.meta?.redirect || "",
-				html: data?.meta?.html || "",
-				status: data?.meta?.status || "",
+				redirect: data?.npmplusRedirect || "",
+				html: data?.npmplusHtml || "",
+				status: data?.npmplusStatus || "",
 			}}
 			onSubmit={onSubmit}
 		>

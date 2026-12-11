@@ -268,14 +268,13 @@ if { [ "$DEFAULT_CERT" = "/data/tls/dummycert.pem" ] && [ "$DEFAULT_KEY" != "/da
     echo "something went wrong, using dummycerts."
 fi
 
-if [ "$DEFAULT_CERT" = "/data/tls/dummycert.pem" ] || [ "$DEFAULT_KEY" = "/data/tls/dummykey.pem" ]; then
-    if [ ! -s /data/tls/dummycert.pem ] || [ ! -s /data/tls/dummykey.pem ]; then
-        rm -vrf /data/tls/dummycert.pem /data/tls/dummykey.pem
-        openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -x509 -days 365000 -nodes -subj "/" -sha512 -keyout /data/tls/dummykey.pem -out /data/tls/dummycert.pem
-    fi
-    unset DEFAULT_STAPLING_FILE
-else
+if [ ! -s /data/tls/dummycert.pem ] || [ ! -s /data/tls/dummykey.pem ] || openssl x509 -checkend 71280000 -noout -in /data/tls/dummycert.pem > /dev/null || ! openssl x509 -checkend 8208000 -noout -in /data/tls/dummycert.pem > /dev/null || [ "$(openssl x509 -noout -subject -ext subjectAltName -in /data/tls/dummycert.pem)" != "$(openssl req -new -x509 -key /data/tls/dummykey.pem -subj "/CN=$DUMMY_CERT_CN" -addext "subjectAltName=critical,$DUMMY_CERT_SAN" | openssl x509 -noout -subject -ext subjectAltName)" ]; then
     rm -vrf /data/tls/dummycert.pem /data/tls/dummykey.pem
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -x509 -days 825 -nodes -subj "/CN=$DUMMY_CERT_CN" -sha512 -addext "subjectAltName=critical,$DUMMY_CERT_SAN" -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -keyout /data/tls/dummykey.pem -out /data/tls/dummycert.pem
+fi
+
+if [ "$DEFAULT_CERT" = "/data/tls/dummycert.pem" ] || [ "$DEFAULT_KEY" = "/data/tls/dummykey.pem" ]; then
+    unset DEFAULT_STAPLING_FILE
 fi
 
 sed -i "s|ssl_certificate .*|ssl_certificate $DEFAULT_CERT;|g" /app/templates/default.conf
@@ -324,7 +323,7 @@ if [ "$NGINX_WORKER_PROCESSES" != "auto" ]; then
     sed -i "s|worker_processes.*|worker_processes $NGINX_WORKER_PROCESSES;|g" /usr/local/nginx/conf/nginx.conf
 fi
 if [ "$NGINX_FORCE_X25519MLKEM768" = "true" ]; then
-    sed -i "s|X25519MLKEM768:x25519:secp521r1:secp384r1:prime256v1;|X25519MLKEM768;|g" /usr/local/nginx/conf/nginx.conf
+    sed -i "s|X25519MLKEM768:secp521r1:secp384r1;|X25519MLKEM768;|g" /usr/local/nginx/conf/nginx.conf
 fi
 if [ "$NGINX_WORKER_CONNECTIONS" != "512" ]; then
     sed -i "s|#worker_connections;|worker_connections $NGINX_WORKER_CONNECTIONS;|g" /usr/local/nginx/conf/nginx.conf
@@ -332,11 +331,12 @@ fi
 if [ "$NGINX_DISABLE_TLS12" = "true" ]; then
     sed -i "s|ssl_protocols TLSv1.2|ssl_protocols|g" /usr/local/nginx/conf/nginx.conf
 fi
-if [ "$NGINX_TRUST_SECPR1" = "false" ]; then
-    sed -i "s|X25519MLKEM768:x25519:secp521r1:secp384r1:prime256v1;|X25519MLKEM768:x25519;|g" /usr/local/nginx/conf/nginx.conf
-fi
 if [ "$NGINX_TRUST_RSA_PKCS1" = "true" ]; then
-    sed -i "s|mldsa87:mldsa65:mldsa44:ed25519:ecdsa_secp521r1_sha512:ecdsa_secp384r1_sha384:ecdsa_secp256r1_sha256:rsa_pss_rsae_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha256;|mldsa87:mldsa65:mldsa44:ed25519:ecdsa_secp521r1_sha512:ecdsa_secp384r1_sha384:ecdsa_secp256r1_sha256:rsa_pss_rsae_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha256:rsa_pkcs1_sha512:rsa_pkcs1_sha384:rsa_pkcs1_sha256;|g" /usr/local/nginx/conf/nginx.conf
+    sed -i "s|mldsa87:mldsa65:mldsa44:ecdsa_secp521r1_sha512:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha256;|mldsa87:mldsa65:mldsa44:ecdsa_secp521r1_sha512:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha256:rsa_pkcs1_sha512:rsa_pkcs1_sha384:rsa_pkcs1_sha256;|g" /usr/local/nginx/conf/nginx.conf
+fi
+if [ "$NGINX_TRUST_SMALL_CURVES" = "true" ]; then
+    sed -i "s|X25519MLKEM768:secp521r1:secp384r1;|X25519MLKEM768:secp521r1:secp384r1:x25519:prime256v1;|g" /usr/local/nginx/conf/nginx.conf
+    sed -i "s|ecdsa_secp384r1_sha384:|ecdsa_secp384r1_sha384:ed25519:ecdsa_secp256r1_sha256:|g" /usr/local/nginx/conf/nginx.conf
 fi
 
 if [ "$NGINX_LOAD_NJS_MODULE" = "true" ]; then

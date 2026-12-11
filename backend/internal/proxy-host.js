@@ -15,8 +15,7 @@ const authProvider = (authRequest) => authRequest?.replace("-send-basic-auth", "
 
 const hasAuthRequestUpstreamConflict = (host) => {
 	const locations = (host.locations ?? []).filter(
-		({ npmplus_enabled, npmplus_auth_request = "none" }) =>
-			npmplus_enabled !== false && npmplus_auth_request !== "none",
+		({ enabled, npmplus_auth_request = "none" }) => enabled !== false && npmplus_auth_request !== "none",
 	);
 	return locations.some((location) => {
 		if (authProvider(host.npmplus_auth_request) === authProvider(location.npmplus_auth_request)) {
@@ -67,6 +66,7 @@ const cleanForwardOptions = (item) => {
 			item.npmplus_upstream_compression = false;
 		} else {
 			item.npmplus_fancyindex = false;
+			if (item.forward_host.startsWith("cu_")) item.forward_port = null;
 		}
 	}
 	if (!item.npmplus_disable_crowdsec_appsec) item.npmplus_disable_proxy_request_buffering = false;
@@ -211,7 +211,6 @@ const internalProxyHost = {
 		await internalAuditLog.add(access, {
 			action: "created",
 			object_type: "proxy-host",
-			object_id: savedRow.id,
 			meta: savedRow,
 		});
 
@@ -226,7 +225,10 @@ const internalProxyHost = {
 	 */
 	update: async (access, data) => {
 		let thisData = data;
-		const existingRow = await internalProxyHost.get(access, { id: thisData.id });
+		const existingRow = await internalProxyHost.get(access, {
+			id: thisData.id,
+			expand: ["access_lists", "locations.access_lists"],
+		});
 		const createCertificate = thisData.certificate_id === "new";
 
 		if (createCertificate) {
@@ -324,7 +326,6 @@ const internalProxyHost = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "proxy-host",
-			object_id: savedRow.id,
 			meta: savedRow,
 		});
 
@@ -345,7 +346,7 @@ const internalProxyHost = {
 			.query(trx)
 			.where("id", data.id)
 			.allowGraph("[access_lists.[clients,items],certificate,locations.access_lists.[clients,items]]")
-			.withGraphFetched("[access_lists, locations.access_lists]")
+			.withGraphFetched("locations")
 			.first();
 
 		if (access.visibility !== "all") {
@@ -391,7 +392,6 @@ const internalProxyHost = {
 			await internalAuditLog.add(access, {
 				action: "deleted",
 				object_type: "proxy-host",
-				object_id: row.id,
 				meta: row,
 			});
 		}
@@ -445,7 +445,6 @@ const internalProxyHost = {
 			await internalAuditLog.add(access, {
 				action: "enabled",
 				object_type: "proxy-host",
-				object_id: row.id,
 				meta: savedRow,
 			});
 		}
@@ -484,7 +483,6 @@ const internalProxyHost = {
 			await internalAuditLog.add(access, {
 				action: "disabled",
 				object_type: "proxy-host",
-				object_id: row.id,
 				meta: savedRow,
 			});
 		}
@@ -513,7 +511,11 @@ const internalProxyHost = {
 			query.andWhere("owner_user_id", access.token.getUserId(1));
 		}
 
-		if (expand) query.withGraphFetched(`[${expand.join(", ")}]`);
+		if (expand) {
+			query
+				.withGraphFetched(`[${expand.join(", ")}]`)
+				.modifyGraph("owner", (builder) => builder.select("id", "name", "avatar"));
+		}
 
 		return query;
 	},

@@ -14,13 +14,12 @@ class AuditLog extends Model {
 		this.created_on = now();
 		this.modified_on = now();
 
-		// Default for meta
-		this.meta ??= {};
 		this.meta = JSON.parse(JSON.stringify(this.meta, jsonReplacer));
 	}
 
-	$beforeUpdate() {
-		this.modified_on = now();
+	$parseDatabaseJson(json) {
+		const { modified_on, object_id, ...thisJson } = super.$parseDatabaseJson(json);
+		return thisJson;
 	}
 
 	static tableName = "audit_log";

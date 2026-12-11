@@ -41,8 +41,10 @@ const internalTotp = {
 			secret,
 		});
 
-		await authModel.query().where("user_id", userId).andWhere("type", "totp_pending").delete();
-		await authModel.query().insert({ user_id: userId, type: "totp_pending", secret, meta: {} });
+		await authModel.transaction(async (trx) => {
+			await authModel.query(trx).where("user_id", userId).andWhere("type", "totp_pending").delete();
+			await authModel.query(trx).insert({ user_id: userId, type: "totp_pending", secret, meta: {} });
+		});
 
 		return { secret, otpauth_url };
 	},
@@ -102,7 +104,6 @@ const internalTotp = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "user",
-			object_id: user.id,
 			meta: {
 				name: user.name,
 				totp_enabled: true,
@@ -126,7 +127,6 @@ const internalTotp = {
 			await internalAuditLog.add(access, {
 				action: "updated",
 				object_type: "user",
-				object_id: user.id,
 				meta: {
 					name: user.name,
 					totp_enabled: false,

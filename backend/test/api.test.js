@@ -94,7 +94,7 @@ await getInstance()("setting").insert({
 	name: "Default Site",
 	description: "The default site served for unknown hosts",
 	value: "congratulations",
-	meta: {},
+	npmplus_html: "",
 });
 
 const server = app.listen(0, "127.0.0.1");
@@ -310,7 +310,7 @@ it("animated forbidden selection persists and generates a fixed 403 without repl
 	writeFileSync("/data/html/index.html", custom);
 	const put = await api("PUT", "/api/settings/default-site", {
 		cookie: adminCookie,
-		body: { value: "forbidden", meta: { html: custom, status: 503 } },
+		body: { value: "forbidden", npmplus_html: custom, npmplus_status: 503 },
 	});
 	assert.equal(put.status, 200, put.text);
 	const read = await api("GET", "/api/settings/default-site", { cookie: adminCookie });

@@ -18,16 +18,16 @@ import { useHealth } from "src/hooks";
 const Setup = lazy(() => import("src/pages/Setup"));
 const Login = lazy(() => import("src/pages/Login"));
 const Dashboard = lazy(() => import("src/pages/Dashboard"));
-const Settings = lazy(() => import("src/pages/Settings"));
-const Certificates = lazy(() => import("src/pages/Certificates"));
-const Access = lazy(() => import("src/pages/Access"));
-const AuditLog = lazy(() => import("src/pages/AuditLog"));
 const Crowdsec = lazy(() => import("src/pages/Crowdsec"));
-const Users = lazy(() => import("src/pages/Users"));
 const ProxyHosts = lazy(() => import("src/pages/Nginx/ProxyHosts"));
 const RedirectionHosts = lazy(() => import("src/pages/Nginx/RedirectionHosts"));
 const DeadHosts = lazy(() => import("src/pages/Nginx/DeadHosts"));
 const Streams = lazy(() => import("src/pages/Nginx/Streams"));
+const Access = lazy(() => import("src/pages/Access"));
+const Certificates = lazy(() => import("src/pages/Certificates"));
+const Settings = lazy(() => import("src/pages/Settings"));
+const Users = lazy(() => import("src/pages/Users"));
+const AuditLog = lazy(() => import("src/pages/AuditLog"));
 const Swagger = lazy(() => import("src/pages/Swagger"));
 
 function Router() {
@@ -72,19 +72,19 @@ function Router() {
 						<ErrorBoundary>
 							<Suspense fallback={<LoadingPage noLogo />}>
 								<Routes>
-									<Route path="*" element={<ErrorNotFound />} />
-									<Route path="/certificates" element={<Certificates />} />
-									<Route path="/access" element={<Access />} />
-									<Route path="/audit-log" element={<AuditLog />} />
-									<Route path="/crowdsec" element={<Crowdsec />} />
-									<Route path="/settings" element={<Settings />} />
-									<Route path="/users" element={<Users />} />
-									<Route path="/nginx/proxy" element={<ProxyHosts />} />
-									<Route path="/nginx/redirection" element={<RedirectionHosts />} />
-									<Route path="/nginx/404" element={<DeadHosts />} />
-									<Route path="/nginx/stream" element={<Streams />} />
-									<Route path="/swagger" element={<Swagger />} />
 									<Route path="/" element={<Dashboard />} />
+									<Route path="/nginx/proxy-hosts" element={<ProxyHosts />} />
+									<Route path="/nginx/redirection-hosts" element={<RedirectionHosts />} />
+									<Route path="/nginx/dead-hosts" element={<DeadHosts />} />
+									<Route path="/nginx/streams" element={<Streams />} />
+									<Route path="/nginx/access-lists" element={<Access />} />
+									<Route path="/nginx/certificates" element={<Certificates />} />
+									<Route path="/admin/settings/:tab?" element={<Settings />} />
+									<Route path="/admin/users" element={<Users />} />
+									<Route path="/admin/audit-log" element={<AuditLog />} />
+									<Route path="/crowdsec" element={<Crowdsec />} />
+									<Route path="/swagger" element={<Swagger />} />
+									<Route path="*" element={<ErrorNotFound />} />
 								</Routes>
 							</Suspense>
 						</ErrorBoundary>

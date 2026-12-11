@@ -77,17 +77,18 @@ export default function Table({
 					<DomainsFormatter
 						domains={value.domainNames}
 						createdOn={value.createdOn}
-						ssl={value.certificateId > 0}
+						ssl={Number.isInteger(value.certificateId)}
 					/>
 				);
 			},
 		}),
-		columnHelper.accessor((row) => (row.certificate ? row.certificate.provider : "http-only"), {
+		columnHelper.accessor((row) => row.certificate?.provider ?? (row.certificateId === 0 ? "dummy" : "http-only"), {
 			id: "certificate",
 			header: intl.formatMessage({ id: "column.ssl" }),
 			cell: (info) => (
 				<CertificateFormatter
 					certificate={info.row.original.certificate}
+					certificateId={info.row.original.certificateId}
 					mtlsCertificate={info.row.original.mtlsCertificate}
 				/>
 			),

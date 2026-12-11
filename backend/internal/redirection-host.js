@@ -76,7 +76,6 @@ const internalRedirectionHost = {
 		await internalAuditLog.add(access, {
 			action: "created",
 			object_type: "redirection-host",
-			object_id: savedRow.id,
 			meta: savedRow,
 		});
 
@@ -162,7 +161,6 @@ const internalRedirectionHost = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "redirection-host",
-			object_id: savedRow.id,
 			meta: savedRow,
 		});
 
@@ -218,7 +216,6 @@ const internalRedirectionHost = {
 			await internalAuditLog.add(access, {
 				action: "deleted",
 				object_type: "redirection-host",
-				object_id: row.id,
 				meta: row,
 			});
 		}
@@ -267,7 +264,6 @@ const internalRedirectionHost = {
 			await internalAuditLog.add(access, {
 				action: "enabled",
 				object_type: "redirection-host",
-				object_id: row.id,
 				meta: savedRow,
 			});
 		}
@@ -306,7 +302,6 @@ const internalRedirectionHost = {
 			await internalAuditLog.add(access, {
 				action: "disabled",
 				object_type: "redirection-host",
-				object_id: row.id,
 				meta: savedRow,
 			});
 		}
@@ -334,7 +329,11 @@ const internalRedirectionHost = {
 			query.andWhere("owner_user_id", access.token.getUserId(1));
 		}
 
-		if (expand) query.withGraphFetched(`[${expand.join(", ")}]`);
+		if (expand) {
+			query
+				.withGraphFetched(`[${expand.join(", ")}]`)
+				.modifyGraph("owner", (builder) => builder.select("id", "name", "avatar"));
+		}
 
 		return query;
 	},

@@ -43,8 +43,8 @@ export function SSLCertificateField({
 	const handleChange = (newValue, _actionMeta) => {
 		void setFieldValue(name, newValue?.value);
 
-		if (!newValue?.value) {
-			void setFieldValue(mtlsName, 0);
+		if (newValue?.value !== "new" && !Number.isInteger(newValue?.value)) {
+			void setFieldValue(mtlsName, null);
 			void setFieldValue("npmplusMtlsVerifyClientOptional", false);
 		}
 
@@ -58,9 +58,13 @@ export function SSLCertificateField({
 			npmplusDnsProviderCredentials,
 			npmplusPropagationSeconds,
 		} = v;
-		if (forHttp && !newValue?.value) {
+		if (forHttp && newValue?.value !== "new" && !Number.isInteger(newValue?.value)) {
 			if (sslForced) void setFieldValue("sslForced", false);
 			if (npmplusHttp3Support) void setFieldValue("npmplusHttp3Support", false);
+			if (hstsEnabled) void setFieldValue("hstsEnabled", false);
+			if (hstsSubdomains) void setFieldValue("hstsSubdomains", false);
+		}
+		if (newValue?.value === 0) {
 			if (hstsEnabled) void setFieldValue("hstsEnabled", false);
 			if (hstsSubdomains) void setFieldValue("hstsSubdomains", false);
 		}
@@ -89,9 +93,17 @@ export function SSLCertificateField({
 			});
 		}
 
-		// Prepend the None option
+		// Prepend the Dummy option
 		server.unshift({
 			value: 0,
+			label: intl.formatMessage({ id: "certificate.dummy.title" }),
+			subLabel: intl.formatMessage({ id: "certificate.dummy.subtitle" }),
+			icon: <IconShield size={14} className="text-orange" />,
+		});
+
+		// Prepend the None option
+		server.unshift({
+			value: null,
 			label: intl.formatMessage({ id: "certificate.none.title" }),
 			subLabel: intl.formatMessage({
 				id: forHttp ? "certificate.none.subtitle.for-http" : "certificate.none.subtitle",
@@ -100,7 +112,7 @@ export function SSLCertificateField({
 		});
 
 		mtls.unshift({
-			value: 0,
+			value: null,
 			label: intl.formatMessage({ id: "certificate.none.title" }),
 			subLabel: intl.formatMessage({ id: "certificate.none.subtitle" }),
 			icon: <IconShield size={14} className="text-red" />,
@@ -117,7 +129,9 @@ export function SSLCertificateField({
 						<label className="form-label" htmlFor={id}>
 							<T id={label} />
 						</label>
-						{isPending ? <div className="placeholder placeholder-lg col-12 my-3 placeholder-glow" /> : null}
+						{isPending ? (
+							<div className="placeholder placeholder-lg col-12 my-3 placeholder-pulse" />
+						) : null}
 						{isError ? (
 							<div className="invalid-feedback d-block">
 								<T id={error.message} />
@@ -147,7 +161,9 @@ export function SSLCertificateField({
 						<label className="form-label" htmlFor="mtlsCertificate">
 							<T id={mtlsLabel} />
 						</label>
-						{isPending ? <div className="placeholder placeholder-lg col-12 my-3 placeholder-glow" /> : null}
+						{isPending ? (
+							<div className="placeholder placeholder-lg col-12 my-3 placeholder-pulse" />
+						) : null}
 						{isError ? (
 							<div className="invalid-feedback d-block">
 								<T id={error.message} />
@@ -170,7 +186,11 @@ export function SSLCertificateField({
 										void setFieldValue("npmplusMtlsVerifyClientOptional", false);
 									}
 								}}
-								isDisabled={disabled || v?.udpForwarding || !v?.certificateId}
+								isDisabled={
+									disabled ||
+									v?.udpForwarding ||
+									(!Number.isInteger(v?.certificateId) && v?.certificateId !== "new")
+								}
 							/>
 						) : null}
 					</div>

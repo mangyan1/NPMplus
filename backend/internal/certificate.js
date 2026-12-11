@@ -144,7 +144,7 @@ const internalCertificate = {
 						expires_on: dayjs.unix(certInfo.dates.to).format("YYYY-MM-DD HH:mm:ss"),
 					});
 
-					await internalCertificate.addCreatedAuditLog(access, certificate.id, savedRow);
+				await internalCertificate.addCreatedAuditLog(access, savedRow);
 
 					return savedRow;
 				} catch (err) {
@@ -156,22 +156,22 @@ const internalCertificate = {
 		} catch (err) {
 			// Delete the certificate here. This is a hard delete, since it never existed properly
 			await certificateModel.query().deleteById(certificate.id);
+			await internalCertificate.removeCertbotFiles(certificate.id);
 			throw err;
 		}
 
 		const savedRow = await internalCertificate.get(access, { id: certificate.id });
 
 		// Add to audit log
-		await internalCertificate.addCreatedAuditLog(access, certificate.id, savedRow);
+		await internalCertificate.addCreatedAuditLog(access, savedRow);
 
 		return savedRow;
 	},
 
-	addCreatedAuditLog: async (access, certificate_id, meta) => {
+	addCreatedAuditLog: async (access, meta) => {
 		await internalAuditLog.add(access, {
 			action: "created",
 			object_type: "certificate",
-			object_id: certificate_id,
 			meta,
 		});
 	},
@@ -201,7 +201,6 @@ const internalCertificate = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "certificate",
-			object_id: row.id,
 			meta: savedRow,
 		});
 
@@ -330,7 +329,6 @@ const internalCertificate = {
 		await internalAuditLog.add(access, {
 			action: "deleted",
 			object_type: "certificate",
-			object_id: row.id,
 			meta: row,
 		});
 
@@ -696,7 +694,6 @@ const internalCertificate = {
 				await internalAuditLog.add(access, {
 					action: "updated",
 					object_type: "certificate",
-					object_id: updatedCertificate.id,
 					meta: updatedCertificate,
 				});
 			};
@@ -835,6 +832,20 @@ const internalCertificate = {
 				throw err;
 			}
 		}
+
+		await internalCertificate.removeCertbotFiles(certificate.id);
+	},
+
+	/**
+	 * @param   {Number}  id    the certificate id
+	 * @returns {Promise}
+	 */
+	removeCertbotFiles: async (id) => {
+		await rm(`/data/tls/certbot/live/npm-${id}`, { recursive: true, force: true });
+		await rm(`/data/tls/certbot/live/npm-${id}.der`, { force: true });
+		await rm(`/data/tls/certbot/archive/npm-${id}`, { recursive: true, force: true });
+		await rm(`/data/tls/certbot/renewal/npm-${id}.conf`, { force: true });
+		await rm(`/tmp/certbot-credentials/credentials-${id}`, { force: true });
 	},
 
 	/**
