@@ -5,7 +5,7 @@ SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 ARG LUAJIT_INC=/usr/include/luajit-2.1
 ARG LUAJIT_LIB=/usr/lib
 
-ARG AWSLC_VER=4378134b6206a0a0fa62f31367d0729ca0780e4c # v5.15.0
+ARG AWSLC_VER=aadfbaa4c5d9ca44715cba9848157354c56c21bb # v5.16.0
 
 ARG NGINX_VER=6c42faed5ed3b296074dfe59dea3d9312118702f # release-1.31.10
 
