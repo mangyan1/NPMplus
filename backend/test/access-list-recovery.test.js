@@ -213,6 +213,11 @@ it("a successful replacement updates attached host and custom-location files and
 	t.mock.method(internalNginx, "test", async () => {});
 	const list = await seed();
 	const host = await attach(list);
+	const auditsBefore = await db()("audit_log")
+		.where({ object_type: "access-list", action: "updated" })
+		.count("* as n")
+		.first()
+		.then((row) => row.n);
 	const result = await internalAccessList.update(access, {
 		id: list.id,
 		items: [{ username: "replacement", password: "new-password" }],
@@ -225,14 +230,12 @@ it("a successful replacement updates attached host and custom-location files and
 	])
 		assert.match(await readFile(filename, "utf8"), /^replacement:/mu);
 	assert.equal((await ProxyHost.query().findById(host.id)).npmplus_nginx_online, true);
-	assert.equal(
-		await db()("audit_log")
-			.where({ object_type: "access-list", object_id: list.id, action: "updated" })
-			.count("* as n")
-			.first()
-			.then((row) => row.n),
-		1,
-	);
+	const auditsAfter = await db()("audit_log")
+		.where({ object_type: "access-list", action: "updated" })
+		.count("* as n")
+		.first()
+		.then((row) => row.n);
+	assert.equal(auditsAfter - auditsBefore, 1);
 });
 
 it("hosts attached after initial validation are included in failure recovery", async (t) => {

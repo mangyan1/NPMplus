@@ -208,7 +208,15 @@ const removeOrphanedCertbotFiles = async () => {
 		(await certificateModel.query().where("provider", "letsencrypt").select("id")).map(({ id }) => id),
 	);
 
-	for (const file of await readdir("/data/tls/certbot/renewal")) {
+	let renewalFiles;
+	try {
+		renewalFiles = await readdir("/data/tls/certbot/renewal");
+	} catch (err) {
+		if (err?.code === "ENOENT") return;
+		throw err;
+	}
+
+	for (const file of renewalFiles) {
 		const id = Number(file.match(regRenewalConf)?.groups.id);
 		if (!id || ids.has(id)) continue;
 		await internalCertificate.removeCertbotFiles(id);

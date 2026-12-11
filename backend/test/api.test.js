@@ -546,12 +546,18 @@ it("a delegated manager cannot attach another user's access list to their host",
 // guard existed.
 
 const injectorLogin = async () => {
-	await insertUser({
-		email: "injector@example.com",
-		password: "Injector-Pass-1",
-		npmplus_is_admin: 0,
-		permissions: { proxy_hosts: "manage", access_lists: "manage" },
-	});
+	try {
+		await insertUser({
+			email: "injector@example.com",
+			password: "Injector-Pass-1",
+			npmplus_is_admin: 0,
+			permissions: { proxy_hosts: "manage", access_lists: "manage" },
+		});
+	} catch (err) {
+		// Two delegated-manager tests share this fixture user; a UNIQUE
+		// violation on the second insert just means it already exists.
+		if (!/UNIQUE constraint/i.test(err?.message ?? "")) throw err;
+	}
 	return api("POST", "/api/tokens", {
 		body: { identity: "injector@example.com", secret: "Injector-Pass-1" },
 	});

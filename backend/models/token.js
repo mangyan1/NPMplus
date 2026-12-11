@@ -130,6 +130,13 @@ export default () => {
 
 			return defaultValue || 0;
 		},
+
+		/**
+		 * Returns the session id (sid) of the loaded token, falling back to the jti.
+		 *
+		 * @returns {String}
+		 */
+		getSessionId: () => tokenData.sid ?? tokenData.jti,
 	};
 
 	return self;

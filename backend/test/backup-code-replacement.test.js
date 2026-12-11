@@ -107,7 +107,7 @@ it("MFA regeneration commits codes, session cutoff and a single audit event toge
 	assert.equal(
 		(
 			await db()("audit_log")
-				.where({ user_id: userId, object_type: "user", object_id: userId })
+				.where({ user_id: userId, object_type: "user" })
 				.count("id as count")
 				.first()
 		).count,

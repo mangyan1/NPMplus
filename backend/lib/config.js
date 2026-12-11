@@ -142,9 +142,7 @@ const generateKeys = () => {
 
 	// Write keys config
 	try {
-		writeFileSync(keysFile, JSON.stringify({ key: crypto.randomBytes(64).toString("base64url") }, null, 2), {
-			mode: 0o600,
-		});
+		writeFileSync(keysFile, JSON.stringify({ key: privateKey, pub: publicKey }, null, 2), { mode: 0o600 });
 	} catch (err) {
 		logger.error(`Could not write JWT key to config file: ${keysFile}: ${err.message}`);
 		process.exit(1);
@@ -195,13 +193,23 @@ const isPostgres = () => {
 };
 
 /**
- * Returns a secret key
+ * Returns a public key
  *
  * @returns {string}
  */
-const getSecretKey = () => {
+const getPublicKey = () => {
+	instance ??= configure();
+	return instance.keys.pub;
+};
+
+/**
+ * Returns a private key
+ *
+ * @returns {string}
+ */
+const getPrivateKey = () => {
 	instance ??= configure();
 	return instance.keys.key;
 };
 
-export { configGet, getSecretKey, isMysql, isPostgres, isSqlite };
+export { configGet, getPrivateKey, getPublicKey, isMysql, isPostgres, isSqlite };

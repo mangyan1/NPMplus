@@ -142,7 +142,6 @@ const internalUser = {
 				{
 					action: "created",
 					object_type: "user",
-					object_id: createdUser.id,
 					meta: createdUser,
 				},
 				trx,
