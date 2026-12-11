@@ -37,7 +37,7 @@ const updateDefaultSite = async (access, data) => {
 		// Preserve the last serving state until the candidate passes nginx validation.
 		await internalNginx.generateConfig("default", candidate);
 		await internalNginx.test();
-		if (candidate.value === "html") await writeFile("/data/html/index.html", candidate.meta.html, "utf8");
+		if (candidate.value === "html") await writeFile("/data/html/index.html", candidate.npmplus_html, "utf8");
 		await internalNginx.reload();
 		return await settingModel.transaction(async (transaction) => {
 			const row = await settingModel.query(transaction).patchAndFetchById(data.id, data);
@@ -77,12 +77,11 @@ const internalSetting = {
 		const existingRow = await internalSetting.get(access, { id: data.id });
 
 		const merged = { ...existingRow, ...data };
-		if (["html", "redirect"].includes(merged.value) && !merged.meta?.[merged.value]) {
-			throw new errs.ValidationError(`meta.${merged.value} is required for ${merged.value}`);
+		if (["html", "redirect"].includes(merged.value) && !merged[`npmplus_${merged.value}`]) {
+			throw new errs.ValidationError(`npmplus_${merged.value} is required for ${merged.value}`);
 		}
-		const status = merged.meta?.status;
-		if (status !== undefined && (!Number.isInteger(status) || status < 400 || status > 599)) {
-			throw new errs.ValidationError("meta.status needs to be between 400 and 599");
+		if (merged.npmplus_status !== null && (merged.npmplus_status < 400 || merged.npmplus_status > 599)) {
+			throw new errs.ValidationError("npmplus_status needs to be null or between 400 and 599");
 		}
 
 		await settingModel.query().where({ id: data.id }).patch(data);
@@ -123,7 +122,7 @@ const internalSetting = {
 	 */
 	getAll: (access) => {
 		access.canAdmin();
-		return settingModel.query().orderBy("description", "ASC");
+		return settingModel.query().orderBy("id", "ASC");
 	},
 };
 

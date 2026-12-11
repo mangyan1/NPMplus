@@ -40,20 +40,22 @@ const cleanStreamData = (data, existingData) => {
 	if (combinedData.udp_forwarding) {
 		combinedData.npmplus_proxy_tls = false;
 		if (combinedData.npmplus_proxy_protocol_forwarding === 1) combinedData.npmplus_proxy_protocol_forwarding = 2;
-		combinedData.certificate_id = 0;
+		combinedData.certificate_id = null;
 	}
 
 	if (combinedData.certificate_id === "new" && !combinedData.npmplus_dns_provider) {
 		throw new errs.ValidationError("New certificates for streams require the DNS challenge");
 	}
 
-	if (combinedData.certificate_id !== "new" && !(combinedData.certificate_id > 0)) {
-		combinedData.npmplus_mtls_certificate_id = 0;
+	if (combinedData.certificate_id !== "new" && !Number.isInteger(combinedData.certificate_id)) {
+		combinedData.npmplus_mtls_certificate_id = null;
 	}
 
 	if (!(combinedData.npmplus_mtls_certificate_id > 0)) {
 		combinedData.npmplus_mtls_verify_client_optional = false;
 	}
+
+	if (combinedData.forwarding_host.startsWith("cu_")) combinedData.forwarding_port = "";
 
 	return combinedData;
 };
@@ -113,7 +115,6 @@ const internalStream = {
 		await internalAuditLog.add(access, {
 			action: "created",
 			object_type: "stream",
-			object_id: savedRow.id,
 			meta: savedRow,
 		});
 
@@ -187,7 +188,6 @@ const internalStream = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "stream",
-			object_id: savedRow.id,
 			meta: savedRow,
 		});
 
@@ -243,7 +243,6 @@ const internalStream = {
 			await internalAuditLog.add(access, {
 				action: "deleted",
 				object_type: "stream",
-				object_id: row.id,
 				meta: row,
 			});
 		}
@@ -286,7 +285,6 @@ const internalStream = {
 			await internalAuditLog.add(access, {
 				action: "enabled",
 				object_type: "stream",
-				object_id: row.id,
 				meta: savedRow,
 			});
 		}
@@ -325,7 +323,6 @@ const internalStream = {
 			await internalAuditLog.add(access, {
 				action: "disabled",
 				object_type: "stream",
-				object_id: row.id,
 				meta: savedRow,
 			});
 		}
@@ -353,7 +350,11 @@ const internalStream = {
 			query.andWhere("owner_user_id", access.token.getUserId(1));
 		}
 
-		if (expand) query.withGraphFetched(`[${expand.join(", ")}]`);
+		if (expand) {
+			query
+				.withGraphFetched(`[${expand.join(", ")}]`)
+				.modifyGraph("owner", (builder) => builder.select("id", "name", "avatar"));
+		}
 
 		return query;
 	},

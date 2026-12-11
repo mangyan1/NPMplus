@@ -3,10 +3,10 @@
 	"description": "Setting object",
 	"required": [
 		"id",
-		"name",
-		"description",
 		"value",
-		"meta"
+		"npmplus_redirect",
+		"npmplus_html",
+		"npmplus_status"
 	],
 	"additionalProperties": false,
 	"properties": {
@@ -15,18 +15,6 @@
 			"description": "Setting ID",
 			"minLength": 1,
 			"example": "default-site"
-		},
-		"name": {
-			"type": "string",
-			"description": "Setting Display Name",
-			"minLength": 1,
-			"example": "Default Site"
-		},
-		"description": {
-			"type": "string",
-			"description": "Meaningful description",
-			"minLength": 1,
-			"example": "What to show when Nginx is hit with an unknown Host"
 		},
 		"value": {
 			"description": "Value in almost any form",
@@ -50,13 +38,24 @@
 				}
 			]
 		},
-		"meta": {
-			"description": "Extra metadata",
-			"example": {
-				"redirect": "http://example.com",
-				"html": "<h1>404</h1>"
-			},
-			"type": "object"
+		"npmplus_redirect": {
+			"description": "Redirect target if value is redirect",
+			"type": "string",
+			"maxLength": 255,
+			"pattern": "^\\S*$",
+			"example": ""
+		},
+		"npmplus_html": {
+			"description": "HTML content if value is html",
+			"type": "string",
+			"example": ""
+		},
+		"npmplus_status": {
+			"description": "HTTP status code if value is html, null for none",
+			"type": ["integer", "null"],
+			"minimum": 400,
+			"maximum": 599,
+			"example": null
 		}
 	}
 }

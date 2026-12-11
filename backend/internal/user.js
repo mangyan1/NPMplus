@@ -101,8 +101,6 @@ const internalUser = {
 		const auth = data.auth || null;
 		delete data.auth;
 
-		data.avatar ||= "";
-
 		data.email = data.email.toLowerCase();
 
 		if (typeof data.is_disabled !== "undefined") {
@@ -122,7 +120,6 @@ const internalUser = {
 					user_id: createdUser.id,
 					type: auth.type,
 					secret: auth.secret,
-					meta: {},
 				});
 			}
 
@@ -185,7 +182,6 @@ const internalUser = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "user",
-			object_id: savedUser.id,
 			meta: { ...savedUser, avatar_changed: true },
 		});
 
@@ -254,7 +250,6 @@ const internalUser = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "user",
-			object_id: user.id,
 			meta: user,
 		});
 
@@ -352,7 +347,6 @@ const internalUser = {
 		await internalAuditLog.add(access, {
 			action: "deleted",
 			object_type: "user",
-			object_id: user.id,
 			meta: user,
 		});
 
@@ -461,7 +455,6 @@ const internalUser = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "user",
-			object_id: user.id,
 			meta: {
 				name: user.name,
 				password_changed: true,
@@ -526,7 +519,6 @@ const internalUser = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "user",
-			object_id: user.id,
 			meta: {
 				name: user.name,
 				permissions,
@@ -545,7 +537,6 @@ const internalUser = {
 		await internalAuditLog.add(access, {
 			action: "updated",
 			object_type: "user",
-			object_id: user.id,
 			meta: {
 				name: user.name,
 				sessions_revoked: true,

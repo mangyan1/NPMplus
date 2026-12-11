@@ -6,6 +6,7 @@ import { Button, HasPermission, LoadingPage } from "src/components";
 import { getDirectory, useStreams } from "src/hooks";
 import { intl, T } from "src/locale";
 import { showDeleteConfirmModal, showStreamModal } from "src/modals";
+import { forwardingSummary } from "src/modules/Forward";
 import { MANAGE, STREAMS } from "src/modules/Permissions";
 import { showError, showObjectSuccess } from "src/notifications";
 import Table from "./Table";
@@ -41,7 +42,7 @@ export default function TableWrapper() {
 			const directory = getDirectory(item).toLowerCase();
 			return (
 				`${item.incomingPort}`.includes(search) ||
-				`${item.forwardingHost}:${item.forwardingPort}`.toLowerCase().includes(search) ||
+				forwardingSummary(item).toLowerCase().includes(search) ||
 				item.npmplusDescription?.toLowerCase().includes(search) ||
 				directory.includes(search)
 			);
@@ -67,9 +68,7 @@ export default function TableWrapper() {
 					showObjectSuccess("stream", "deleted");
 				},
 				children: <T id="object.delete.content" tData={{ object: "stream" }} />,
-				subject: stream
-					? `${stream.incomingPort} → ${stream.forwardingHost}${stream.forwardingPort ? `:${stream.forwardingPort}` : ""}`
-					: null,
+				subject: stream ? `${stream.incomingPort} → ${forwardingSummary(stream)}` : null,
 				details: stream?.npmplusDescription,
 			});
 		},
@@ -91,14 +90,14 @@ export default function TableWrapper() {
 						<div className="col-md-auto col-sm-12">
 							<div className="ms-auto d-flex flex-wrap btn-list">
 								{data?.length ? (
-									<div className="input-group input-group-flat w-auto">
-										<span className="input-group-text input-group-text-sm">
+									<div className="input-group input-group-sm input-group-flat w-auto">
+										<span className="input-group-text">
 											<IconSearch size={16} />
 										</span>
 										<input
 											type="search"
 											placeholder={intl.formatMessage({ id: "action.search" })}
-											className="form-control form-control-sm"
+											className="form-control"
 											autoComplete="off"
 											onChange={(e) => setSearch(e.target.value.toLowerCase().trim())}
 										/>

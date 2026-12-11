@@ -14,7 +14,7 @@ import cn from "clsx";
 import { Field, FieldArray, useFormikContext } from "formik";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { AccessFields } from "src/components";
+import { AccessFields, CodeBlock } from "src/components";
 import { useUser } from "src/hooks";
 import { intl, T } from "src/locale";
 import { forwardSummary } from "src/modules/Forward";
@@ -25,10 +25,10 @@ const authProvider = (authRequest) => authRequest?.replace("-send-basic-auth", "
 let nextUiKey = 0;
 
 export const createUiLocation = (item) => ({
-	npmplusEnabled: true,
+	enabled: true,
 	path: "",
 	locationType: "",
-	advancedConfig: "",
+	npmplusLocationConfig: "",
 	forwardScheme: "http",
 	forwardHost: "",
 	forwardPort: "",
@@ -65,7 +65,7 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 
 	const upstreams = {};
 	for (const location of values) {
-		if (location.npmplusEnabled) {
+		if (location.enabled) {
 			const provider = authProvider(location.npmplusAuthRequest);
 			upstreams[provider] ??= new Set();
 			upstreams[provider].add(location.npmplusAuthRequestUpstream);
@@ -74,7 +74,7 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 
 	const authRequestUpstreamErrors = values.map((item) => {
 		const provider = authProvider(item.npmplusAuthRequest);
-		if (!item.npmplusEnabled) return "";
+		if (!item.enabled) return "";
 		if (authProvider(hostValues.npmplusAuthRequest) === provider) {
 			if (!item.npmplusAuthRequestUpstream) return "";
 		} else if (upstreams[provider].size < 2) {
@@ -206,10 +206,10 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 										<span className="ms-2 text-secondary text-truncate">
 											{forwardSummary(item)}
 										</span>
-										{item.advancedConfig?.trim() && (
+										{item.npmplusLocationConfig?.trim() && (
 											<span
 												className="ms-2 text-secondary d-flex align-items-center flex-shrink-0"
-												title={intl.formatMessage({ id: "nginx-config.label" })}
+												title={intl.formatMessage({ id: "nginx-config.location.label" })}
 											>
 												<IconSettings size={16} />
 											</span>
@@ -260,18 +260,18 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 									}
 								>
 									<div className="row mb-3">
-										<label className="row cursor-pointer" htmlFor={`npmplusEnabled-${item.uiKey}`}>
+										<label className="row cursor-pointer" htmlFor={`enabled-${item.uiKey}`}>
 											<span className="col">
 												<T id="enabled" />
 											</span>
 											<span className="col-auto">
 												<span className="form-check form-check-single form-switch">
-													<Field name={`${name}.${idx}.npmplusEnabled`} type="checkbox">
+													<Field name={`${name}.${idx}.enabled`} type="checkbox">
 														{({ field }) => (
 															<input
-																id={`npmplusEnabled-${item.uiKey}`}
+																id={`enabled-${item.uiKey}`}
 																className={cn("form-check-input", {
-																	"bg-lime": item.npmplusEnabled,
+																	"bg-lime": item.enabled,
 																})}
 																type="checkbox"
 																{...field}
@@ -297,7 +297,7 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 																!currentUser?.npmplusIsAdmin &&
 																(item.forwardScheme === "path" ||
 																	isAdminTarget(item.forwardHost) ||
-																	item.advancedConfig)
+																	item.npmplusLocationConfig)
 															}
 															{...field}
 														>
@@ -324,7 +324,7 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 																!currentUser?.npmplusIsAdmin &&
 																(item.forwardScheme === "path" ||
 																	isAdminTarget(item.forwardHost) ||
-																	item.advancedConfig)
+																	item.npmplusLocationConfig)
 															}
 															{...field}
 														/>
@@ -336,11 +336,11 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 											<button
 												type="button"
 												className="btn p-0"
-												title={intl.formatMessage({ id: "nginx-config.label" })}
+												title={intl.formatMessage({ id: "nginx-config.location.label" })}
 												onClick={() => toggle(item.uiKey, advVisible, setAdvVisible)}
 											>
 												<IconSettings size={20} />
-												{item?.advancedConfig?.trim() ? "*" : ""}
+												{item?.npmplusLocationConfig?.trim() ? "*" : ""}
 											</button>
 										</div>
 									</div>
@@ -435,7 +435,7 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 												</label>
 												<Field
 													name={`${name}.${idx}.forwardPort`}
-													validate={(value) => validateNumber(value, -1, 65535)}
+													validate={(value) => validateNumber(value, 65535)}
 												>
 													{({ field, meta }) => (
 														<>
@@ -449,7 +449,10 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 																	{ id: "example" },
 																	{ value: "8081" },
 																)}
-																disabled={item.forwardScheme === "path"}
+																disabled={
+																	item.forwardScheme === "path" ||
+																	item.forwardHost.startsWith("cu_")
+																}
 																{...field}
 															/>
 															{meta.error && (
@@ -813,21 +816,25 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 											/>
 										</div>
 									</div>
-									{(advVisible.includes(item.uiKey) || (disabled && item.advancedConfig?.trim())) && (
+									{(advVisible.includes(item.uiKey) ||
+										(disabled && item.npmplusLocationConfig?.trim())) && (
 										<div className="">
-											<Field name={`${name}.${idx}.advancedConfig`}>
-												{({ field }) => (
-													<textarea
-														className="form-control font-monospace"
-														spellCheck={false}
-														placeholder={intl.formatMessage({
-															id: "nginx-config.placeholder",
-														})}
-														{...field}
-														rows={8}
-														disabled={!currentUser?.npmplusIsAdmin}
-													/>
-												)}
+											<Field name={`${name}.${idx}.npmplusLocationConfig`}>
+												{({ field }) =>
+													currentUser?.npmplusIsAdmin ? (
+														<textarea
+															className="form-control font-monospace"
+															spellCheck={false}
+															placeholder={intl.formatMessage({
+																id: "nginx-config.placeholder",
+															})}
+															{...field}
+															rows={8}
+														/>
+													) : (
+														<CodeBlock code={field.value} />
+													)
+												}
 											</Field>
 										</div>
 									)}

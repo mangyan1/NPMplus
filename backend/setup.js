@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import internalCertificate from "./internal/certificate.js";
 import internalHost from "./internal/host.js";
 import internalNginx from "./internal/nginx.js";
 import internalProxyHost from "./internal/proxy-host.js";
@@ -74,6 +75,7 @@ const removeSetupToken = async () => {
 		if (err.code !== "ENOENT") throw err;
 	}
 };
+const regRenewalConf = /^npm-(?<id>\d+)\.conf$/u;
 
 /**
  * Creates a default admin users if one doesn't already exist in the database
@@ -135,10 +137,7 @@ const setupDefaultSettings = async () => {
 	if (!(await settingModel.query().select("id").where({ id: "default-site" }).first())?.id) {
 		await settingModel.query().insert({
 			id: "default-site",
-			name: "Default Site",
-			description: "What to show when Nginx is hit with an unknown Host",
 			value: process.env.INITIAL_DEFAULT_PAGE || "congratulations",
-			meta: {},
 		});
 		logger.info("Default settings added");
 	} else if (process.env.INITIAL_DEFAULT_PAGE) {
@@ -196,6 +195,24 @@ const setupCertbotPlugins = async () => {
 				logger.warn(`Certbot plugin preload skipped: ${err.message}`);
 			}
 		}
+	}
+};
+
+/**
+ * Removes the Certbot files of certificates which no longer exist, so they are not renewed anymore
+ *
+ * @returns {Promise}
+ */
+const removeOrphanedCertbotFiles = async () => {
+	const ids = new Set(
+		(await certificateModel.query().where("provider", "letsencrypt").select("id")).map(({ id }) => id),
+	);
+
+	for (const file of await readdir("/data/tls/certbot/renewal")) {
+		const id = Number(file.match(regRenewalConf)?.groups.id);
+		if (!id || ids.has(id)) continue;
+		await internalCertificate.removeCertbotFiles(id);
+		logger.warn(`Removed the Certbot files of Cert #${id}, since there is no Certbot certificate with this id`);
 	}
 };
 
@@ -312,6 +329,7 @@ const setup = async () => {
 	await ensureSetupToken();
 	await setupDefaultSettings();
 	await setupCertbotPlugins();
+	await removeOrphanedCertbotFiles();
 	await regenerateAllHosts();
 	await setupAio();
 };

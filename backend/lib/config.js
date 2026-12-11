@@ -119,7 +119,7 @@ const getKeys = () => {
 		const rawData = readFileSync(keysFile, "utf8");
 		return JSON.parse(rawData);
 	} catch (err) {
-		logger.error(`Could not read JWT key pair from config file: ${keysFile}`, err);
+		logger.error(`Could not read JWT key from config file: ${keysFile}`, err);
 		process.exit(1);
 	}
 };
@@ -142,12 +142,14 @@ const generateKeys = () => {
 
 	// Write keys config
 	try {
-		writeFileSync(keysFile, JSON.stringify({ key: privateKey, pub: publicKey }, null, 2), { mode: 0o600 });
+		writeFileSync(keysFile, JSON.stringify({ key: crypto.randomBytes(64).toString("base64url") }, null, 2), {
+			mode: 0o600,
+		});
 	} catch (err) {
-		logger.error(`Could not write JWT key pair to config file: ${keysFile}: ${err.message}`);
+		logger.error(`Could not write JWT key to config file: ${keysFile}: ${err.message}`);
 		process.exit(1);
 	}
-	logger.info(`Wrote JWT key pair to config file: ${keysFile}`);
+	logger.info(`Wrote JWT key to config file: ${keysFile}`);
 };
 
 /**
@@ -193,23 +195,13 @@ const isPostgres = () => {
 };
 
 /**
- * Returns a public key
+ * Returns a secret key
  *
  * @returns {string}
  */
-const getPublicKey = () => {
-	instance ??= configure();
-	return instance.keys.pub;
-};
-
-/**
- * Returns a private key
- *
- * @returns {string}
- */
-const getPrivateKey = () => {
+const getSecretKey = () => {
 	instance ??= configure();
 	return instance.keys.key;
 };
 
-export { configGet, getPrivateKey, getPublicKey, isMysql, isPostgres, isSqlite };
+export { configGet, getSecretKey, isMysql, isPostgres, isSqlite };

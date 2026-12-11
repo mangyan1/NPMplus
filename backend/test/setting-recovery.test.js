@@ -20,9 +20,10 @@ const original = {
 	name: "Default Site",
 	description: "Default",
 	value: "html",
-	meta: { html: originalHtml, status: 404 },
+	npmplus_html: originalHtml,
+	npmplus_status: 404,
 };
-const candidate = { id: "default-site", value: "html", meta: { html: "<p>Replacement page</p>", status: 200 } };
+const candidate = { id: "default-site", value: "html", npmplus_html: "<p>Replacement page</p>", npmplus_status: 200 };
 
 const seed = async (t) => {
 	await Setting.query().delete();
@@ -41,7 +42,8 @@ const restoredState = async () => {
 	const row = await Setting.query().findById("default-site");
 	return {
 		value: row.value,
-		meta: row.meta,
+		npmplus_html: row.npmplus_html,
+		npmplus_status: row.npmplus_status,
 		config: await readFile(configPath, "utf8"),
 		html: await readFile(htmlPath, "utf8"),
 		audits: (await db()("audit_log").count("id as count").first()).count,
@@ -49,7 +51,8 @@ const restoredState = async () => {
 };
 const previousState = {
 	value: original.value,
-	meta: original.meta,
+	npmplus_html: original.npmplus_html,
+	npmplus_status: original.npmplus_status,
 	config: originalConfig,
 	html: originalHtml,
 	audits: 0,
@@ -58,12 +61,15 @@ const previousState = {
 it("default-site success persists settings and one audit event after reload", async (t) => {
 	await seed(t);
 	t.mock.method(internalNginx, "reload", async () => {
-		assert.deepEqual((await Setting.query().findById("default-site")).meta, original.meta);
+		const reloaded = await Setting.query().findById("default-site");
+		assert.equal(reloaded.npmplus_html, original.npmplus_html);
+		assert.equal(reloaded.npmplus_status, original.npmplus_status);
 		assert.equal((await db()("audit_log").count("id as count").first()).count, 0);
 	});
 	const row = await internalSetting.update(access, candidate);
-	assert.deepEqual(row.meta, candidate.meta);
-	assert.equal(await readFile(htmlPath, "utf8"), candidate.meta.html);
+	assert.equal(row.npmplus_html, candidate.npmplus_html);
+	assert.equal(row.npmplus_status, candidate.npmplus_status);
+	assert.equal(await readFile(htmlPath, "utf8"), candidate.npmplus_html);
 	assert.equal((await db()("audit_log").count("id as count").first()).count, 1);
 });
 
@@ -141,7 +147,7 @@ it("concurrent default-site updates cannot restore over the preceding successful
 	});
 	const first = internalSetting.update(access, candidate);
 	await started;
-	const second = internalSetting.update(access, { ...candidate, meta: { html: "second page", status: 200 } });
+	const second = internalSetting.update(access, { ...candidate, npmplus_html: "second page", npmplus_status: 200 });
 	const rejected = assert.rejects(second, /Could not reconfigure/u);
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	const simultaneousGenerations = generations;
@@ -151,9 +157,10 @@ it("concurrent default-site updates cannot restore over the preceding successful
 	assert.equal(simultaneousGenerations, 1);
 	assert.deepEqual(await restoredState(), {
 		value: candidate.value,
-		meta: candidate.meta,
+		npmplus_html: candidate.npmplus_html,
+		npmplus_status: candidate.npmplus_status,
 		config: "candidate 1",
-		html: candidate.meta.html,
+		html: candidate.npmplus_html,
 		audits: 1,
 	});
 });
@@ -169,5 +176,7 @@ it("failed default-site creation restores originally absent files", async (t) =>
 	await assert.rejects(internalSetting.update(access, candidate), /Could not reconfigure/u);
 	await assert.rejects(readFile(configPath), { code: "ENOENT" });
 	await assert.rejects(readFile(htmlPath), { code: "ENOENT" });
-	assert.deepEqual((await Setting.query().findById("default-site")).meta, original.meta);
+	const finalRow = await Setting.query().findById("default-site");
+	assert.equal(finalRow.npmplus_html, original.npmplus_html);
+	assert.equal(finalRow.npmplus_status, original.npmplus_status);
 });

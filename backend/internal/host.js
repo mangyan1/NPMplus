@@ -34,10 +34,10 @@ const internalHost = {
 	cleanSslHstsData: (newCert, data, existingData) => {
 		const combinedData = { ...existingData, ...data };
 
-		if (!(combinedData.certificate_id > 0) && !newCert) {
+		if (!Number.isInteger(combinedData.certificate_id) && !newCert) {
 			combinedData.ssl_forced = false;
 			combinedData.npmplus_http3_support = false;
-			combinedData.npmplus_mtls_certificate_id = 0;
+			combinedData.npmplus_mtls_certificate_id = null;
 		}
 
 		if (!(combinedData.npmplus_mtls_certificate_id > 0)) {
@@ -48,7 +48,7 @@ const internalHost = {
 			combinedData.ssl_forced = true;
 		}
 
-		if (!combinedData.ssl_forced) {
+		if (!combinedData.ssl_forced || combinedData.certificate_id === 0) {
 			combinedData.hsts_enabled = false;
 		}
 
@@ -99,13 +99,13 @@ const internalHost = {
 		}
 		for (const location of data.locations ?? []) {
 			if (
-				location.advanced_config &&
-				location.advanced_config !==
+				location.npmplus_location_config &&
+				location.npmplus_location_config !==
 					existingData.locations?.find(
 						(existing) =>
 							existing.path === location.path &&
 							existing.location_type === (location.location_type ?? ""),
-					)?.advanced_config
+					)?.npmplus_location_config
 			) {
 				access.canAdmin();
 			}
