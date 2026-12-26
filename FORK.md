@@ -950,3 +950,14 @@ author absorbed a large batch of fork PRs during this window, so most
 `$host$is_request_port$request_port` port-reflection and every other
 documented invariant verified green by `node tests/security-invariants.mjs`
 before the merge commit.
+
+## 2026-12-26 sync repair (PR #176 CI)
+
+The 09625193 merge silently dropped four deliberate fork behaviors in
+setup.js; restored: `utils.writeHash()` (the fork's envs.sh never
+exports upstream's ENV_SHA512SUM — writing undefined crashed
+REGENERATE_ALL boots), the ENOENT guard around the certbot renewal
+readdir (fresh-install crash, same class as da161f39), INITIAL_ADMIN
+email lowercase/trim canonicalization (2924d9d2), and the utils import
+they depend on. `docker-security.mjs` now tails the container log and
+the health log before failing, so a future unhealthy-boot has evidence.

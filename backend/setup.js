@@ -11,6 +11,7 @@ import Access from "./lib/access.js";
 import { installPlugins } from "./lib/certbot.js";
 import errs from "./lib/error.js";
 import { readSecret } from "./lib/helpers.js";
+import utils from "./lib/utils.js";
 import { setup as logger } from "./logger.js";
 import certificateModel from "./models/certificate.js";
 import deadModel from "./models/dead_host.js";
@@ -100,7 +101,7 @@ const setupDefaultUser = async () => {
 		return;
 	}
 
-	const initialAdminEmail = await readSecret("INITIAL_ADMIN_EMAIL");
+	const initialAdminEmail = (await readSecret("INITIAL_ADMIN_EMAIL"))?.toLowerCase().trim();
 	const initialAdminPassword = await readSecret("INITIAL_ADMIN_PASSWORD");
 
 	if (!initialAdminEmail || !initialAdminPassword) {
@@ -202,7 +203,15 @@ const setupCertbotPlugins = async () => {
 const removeOrphanedCertbotFiles = async () => {
 	const ids = new Set((await certificateModel.query().where("provider", "acme").select("id")).map(({ id }) => id));
 
-	for (const file of await readdir("/data/tls/certbot/renewal")) {
+	let renewalFiles;
+	try {
+		renewalFiles = await readdir("/data/tls/certbot/renewal");
+	} catch (err) {
+		if (err?.code === "ENOENT") return;
+		throw err;
+	}
+
+	for (const file of renewalFiles) {
 		const id = Number(file.match(regRenewalConf)?.groups.id);
 		if (!id || ids.has(id)) continue;
 		await internalCertificate.removeCertbotFiles(id);
@@ -250,7 +259,7 @@ const regenerateAllHosts = async () => {
 			await internalNginx.configure(streamModel, "stream", host, { skipReload: true });
 		}
 
-		await writeFile("/data/npmplus/env.sha512sum", process.env.ENV_SHA512SUM);
+		await utils.writeHash();
 		await internalNginx.reload();
 	}
 };

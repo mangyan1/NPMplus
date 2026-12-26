@@ -43,6 +43,11 @@ const start = async (kind, env) => {
 		if (!state.State.Running || state.State.Health?.Status === "unhealthy") break;
 		await delay(2000);
 	}
+	const logs = spawnSync("docker", ["logs", "--tail", "120", name], { encoding: "utf8" });
+	console.error(`--- ${kind} container logs (tail) ---\n${logs.stdout || ""}${logs.stderr || ""}`);
+	const [failed] = JSON.parse(docker("inspect", name));
+	const healthLog = failed.State.Health?.Log?.slice(-2) ?? [];
+	console.error(`--- health log ---\n${JSON.stringify(healthLog, null, 1)}`);
 	throw new Error(`${kind} container did not become healthy`);
 };
 const failures = [];
