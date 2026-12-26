@@ -18,14 +18,6 @@ const invalidUsername = /[:\u0000-\u001f\u007f]/u;
 
 const omissions = () => ["is_deleted", "owner.is_deleted"];
 
-const hasDuplicateUsernames = (items = []) => new Set(items.map(({ username }) => username)).size !== items.length;
-
-const validatePasswordBytes = (items) => {
-	if ((items ?? []).some((item) => item.password && bcrypt.truncates(item.password))) {
-		throw new errs.ValidationError("Access list passwords cannot be longer than 72 bytes");
-	}
-};
-
 const validateAccessList = (data, row) => {
 	if (data.items?.some((item) => item.password && bcrypt.truncates(item.password))) {
 		throw new errs.ValidationError("Access list passwords can not be longer than 72 bytes");
