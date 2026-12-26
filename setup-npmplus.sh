@@ -2472,7 +2472,11 @@ enable_crowdsec_bot_challenge() {
 			}
 	done
 	# Refuse to replace an operator-owned policy; hub-managed files stay intact.
-	if [[ -e "$policy" || -L "$policy" ]] && ! grep -qx '# NPMPLUS_BOT_CHALLENGE_VERSION=1' "$policy"; then
+	# Marker v2 = full docs-default exclusion set; a v1 file is installer-owned
+	# and gets its marker bumped in place so the merge below adds the missing
+	# exclusion configs - the master_secret line survives untouched (rewriting
+	# it would invalidate every issued challenge cookie).
+	if [[ -e "$policy" || -L "$policy" ]] && ! grep -qxE '# NPMPLUS_BOT_CHALLENGE_VERSION=[12]' "$policy"; then
 		echo "bot challenge policy is operator-owned; review $policy before enabling" >&2
 		return 1
 	fi
@@ -2481,7 +2485,7 @@ enable_crowdsec_bot_challenge() {
 		local secret
 		secret=$(openssl rand -hex 32 2>/dev/null) || secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 		write_root_file "$policy" 600 <<EOF
-# NPMPLUS_BOT_CHALLENGE_VERSION=1
+# NPMPLUS_BOT_CHALLENGE_VERSION=2
 name: npmplus/bot-challenge-policy
 default_remediation: ban
 challenge:
@@ -2528,6 +2532,14 @@ if not any(line in lines for line in thresholds):
 posture += [
     "  - crowdsecurity/appsec-bot-challenge-exclude-search-engines",
     "  - crowdsecurity/appsec-bot-challenge-exclude-ai-crawlers",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-google-ads",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-wikimedia-citation",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-social",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-monitoring",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-crawler-files",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-static",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-feeds",
+    "  - crowdsecurity/appsec-bot-challenge-exclude-webhooks",
     "  - crowdsecurity/appsec-bot-challenge-exclude-api",
     "  - npmplus/bot-challenge-policy",
 ]
@@ -2549,6 +2561,11 @@ PYTHON
 		echo "bot challenge entries not merged: $acquisition holds an operator-customized AppSec list - fold the docs bot-detection posture lines into it, then rerun --update" >&2
 		return 1
 	}
+	# Version marker moves only once the new posture is actually merged, so a
+	# refusal leaves the machine visibly v1 and every later run retries.
+	if grep -qx '# NPMPLUS_BOT_CHALLENGE_VERSION=1' "$policy"; then
+		sed -i 's/^# NPMPLUS_BOT_CHALLENGE_VERSION=1$/# NPMPLUS_BOT_CHALLENGE_VERSION=2/' "$policy"
+	fi
 	docker exec crowdsec crowdsec -t -c /etc/crowdsec/config.yaml || {
 		echo "crowdsec configuration test failed after bot-challenge changes" >&2
 		return 1
@@ -2587,8 +2604,9 @@ PYTHON
 
 crowdsec_bot_challenge_configured() {
 	[[ -s "$CROWDSEC_DIR/conf/appsec-configs/npmplus-bot-challenge-policy.yaml" ]] &&
-		grep -qx '# NPMPLUS_BOT_CHALLENGE_VERSION=1' "$CROWDSEC_DIR/conf/appsec-configs/npmplus-bot-challenge-policy.yaml" &&
+		grep -qx '# NPMPLUS_BOT_CHALLENGE_VERSION=2' "$CROWDSEC_DIR/conf/appsec-configs/npmplus-bot-challenge-policy.yaml" &&
 		grep -qxE '  - crowdsecurity/appsec-bot-challenge-scoring-(balanced|strict|permissive)' "$CROWDSEC_DIR/conf/acquis.d/npmplus.yaml" 2>/dev/null &&
+		grep -qxF '  - crowdsecurity/appsec-bot-challenge-exclude-crawler-files' "$CROWDSEC_DIR/conf/acquis.d/npmplus.yaml" 2>/dev/null &&
 		grep -qx '  - npmplus/bot-challenge-policy' "$CROWDSEC_DIR/conf/acquis.d/npmplus.yaml" 2>/dev/null
 }
 

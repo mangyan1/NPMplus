@@ -35,6 +35,14 @@ POSTURE = (
     "  - crowdsecurity/appsec-bot-challenge-scoring-balanced\n"
     "  - crowdsecurity/appsec-bot-challenge-exclude-search-engines\n"
     "  - crowdsecurity/appsec-bot-challenge-exclude-ai-crawlers\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-google-ads\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-wikimedia-citation\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-social\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-monitoring\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-crawler-files\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-static\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-feeds\n"
+    "  - crowdsecurity/appsec-bot-challenge-exclude-webhooks\n"
     "  - crowdsecurity/appsec-bot-challenge-exclude-api\n"
     "  - npmplus/bot-challenge-policy\n"
 )
@@ -94,7 +102,7 @@ COMPOSE_FILE="$DATA_DIR/compose.yaml"
         self.assertEqual(self.enable().returncode, 0)
         policy = self.conf / "appsec-configs/npmplus-bot-challenge-policy.yaml"
         first = policy.read_text()
-        self.assertIn("# NPMPLUS_BOT_CHALLENGE_VERSION=1", first)
+        self.assertIn("# NPMPLUS_BOT_CHALLENGE_VERSION=2", first)
         self.assertIn("name: npmplus/bot-challenge-policy", first)
         self.assertIn("default_remediation: ban", first)
         secret = re.search(r'(?m)^  master_secret: "([0-9a-f]{64})"$', first)
@@ -192,6 +200,34 @@ echo UPDATE-CONTINUES
         self.assertNotIn("appsec-bot-challenge-permissive", calls)
         # Idempotent: strict counts as converged, so the second run is silent.
         calls_before = len(calls.splitlines())
+        result = self.enable()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), calls_before)
+
+    def test_marker_v1_machine_upgrades_in_place_secret_intact(self):
+        # A v1-converged machine (short posture, marker 1) must upgrade on the
+        # next run: marker bumped, master_secret byte-identical (rewriting it
+        # would invalidate every issued cookie), missing exclusion configs
+        # merged in - and then stay silent forever.
+        policy_dir = self.conf / "appsec-configs"
+        policy_dir.mkdir(exist_ok=True)
+        policy = policy_dir / "npmplus-bot-challenge-policy.yaml"
+        policy.write_text("# NPMPLUS_BOT_CHALLENGE_VERSION=1\nname: npmplus/bot-challenge-policy\n"
+                          "default_remediation: ban\nchallenge:\n  master_secret: \"aaaa\"\n")
+        self.acquisition.write_text(
+            "filenames:\n  - /logs/*.log\n---\nappsec_configs:\n  - crowdsecurity/appsec-default\n"
+            "  - crowdsecurity/appsec-bot-challenge-scoring\n"
+            "  - crowdsecurity/appsec-bot-challenge-scoring-balanced\n"
+            "  - npmplus/bot-challenge-policy\nname: appsec\nsource: appsec\n")
+        result = self.enable()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        after = policy.read_text()
+        self.assertIn("# NPMPLUS_BOT_CHALLENGE_VERSION=2", after)
+        self.assertIn('master_secret: "aaaa"', after)
+        acquisition = self.acquisition.read_text()
+        for item in POSTURE.splitlines():
+            self.assertIn(item, acquisition)
+        calls_before = len((self.root / "calls").read_text().splitlines())
         result = self.enable()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len((self.root / "calls").read_text().splitlines()), calls_before)
