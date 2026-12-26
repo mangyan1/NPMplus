@@ -566,10 +566,12 @@ const api = async (route, { rejectSession = false } = {}) => {
 	}
 	if (apiPath === "/crowdsec/bot-mode" && request.method() === "POST") {
 		const { mode } = request.postDataJSON();
-		const answer = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+		const answer = (status, body) =>
+			route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 		if (!["balanced", "strict", "permissive"].includes(mode))
 			return answer(400, { error: { message: "crowdsec.bot-mode.control-invalid" } });
-		if (!botModeInstalled[mode]) return answer(409, { error: { message: "crowdsec.bot-mode.control-unsupported" } });
+		if (!botModeInstalled[mode])
+			return answer(409, { error: { message: "crowdsec.bot-mode.control-unsupported" } });
 		botModeTarget = mode;
 		botModeAppliedAt = Date.now();
 		return answer(202, { accepted: true, state: "running" });
@@ -1472,9 +1474,15 @@ const modeModal = page.locator(".modal", { hasText: "Change bot challenge mode" 
 await modeModal.waitFor();
 // let the fade-in finish so screenshots show the settled dialog
 await page.waitForTimeout(400);
-check("mode modal marks the running mode as current", (await modeModal.getByText("current", { exact: true }).count()) === 1);
+check(
+	"mode modal marks the running mode as current",
+	(await modeModal.getByText("current", { exact: true }).count()) === 1,
+);
 check("uninstalled modes are offered disabled with a reason", !(await modeModal.getByLabel(/Permissive/u).isEnabled()));
-check("Apply is disabled before a different mode is picked", !(await modeModal.getByRole("button", { name: /^Apply/u }).isEnabled()));
+check(
+	"Apply is disabled before a different mode is picked",
+	!(await modeModal.getByRole("button", { name: /^Apply/u }).isEnabled()),
+);
 await shot("bot-mode-modal");
 await modeModal.getByLabel(/^Strict/u).check();
 // The fixture can confirm the change between two paints, so the pending line
@@ -1491,7 +1499,10 @@ await modeModal.waitFor({ state: "hidden", timeout: 5000 });
 await page.waitForFunction(() => document.body.innerText.includes("rejects challenge scores of 45 or more"), null, {
 	timeout: 12000,
 });
-check("the pending line named the requested mode while applying", await page.evaluate(() => window.__sawPending === true));
+check(
+	"the pending line named the requested mode while applying",
+	await page.evaluate(() => window.__sawPending === true),
+);
 await shot("bot-mode-applying");
 check("the badge follows the daemon after apply", (await modeBadge.textContent())?.trim() === "Strict");
 await shot("bot-mode-applied");
@@ -1499,7 +1510,10 @@ await shot("bot-mode-applied");
 check("the dashboard never fetched system logs unasked", logsRequests === 0, `requests=${logsRequests}`);
 await page.getByRole("tab", { name: "System", exact: true }).click();
 await page.getByRole("heading", { name: "System logs" }).waitFor();
-check("system logs start unloaded", (await page.getByText("Nothing is fetched until you press Load logs").count()) === 1);
+check(
+	"system logs start unloaded",
+	(await page.getByText("Nothing is fetched until you press Load logs").count()) === 1,
+);
 await shot("system-logs-not-loaded");
 await page.getByRole("button", { name: "Load logs" }).click();
 await page.getByText("3 lines · masked").waitFor();
@@ -1520,7 +1534,10 @@ await page.getByRole("button", { name: "Load logs" }).click();
 await page.getByText("0 lines · masked").waitFor();
 check("an empty source still costs one request", logsRequests === 2, `requests=${logsRequests}`);
 await page.locator("select").last().selectOption("agent");
-check("loaded sources re-render from cache", logsRequests === 2 && (await page.getByText("3 of 3 masked lines shown").count()) === 1);
+check(
+	"loaded sources re-render from cache",
+	logsRequests === 2 && (await page.getByText("3 of 3 masked lines shown").count()) === 1,
+);
 await shot("system-logs-cached");
 
 const expiredPage = await browser.newPage({ ignoreHTTPSErrors: true });
