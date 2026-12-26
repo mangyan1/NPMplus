@@ -17,6 +17,19 @@ FUNCTION = re.search(r"^enable_crowdsec_bot_challenge\(\).*?^}\n", SOURCE, re.M 
 NORMALIZE = re.search(r"^normalize_crowdsec_appsec_acquisition\(\).*?^}\n", SOURCE, re.M | re.S).group()
 CONFIGURED = re.search(r"^crowdsec_bot_challenge_configured\(\).*?^}\n", SOURCE, re.M | re.S).group()
 
+
+def run_bash_script(code, env):
+    # The installer always executes as a file; git-bash on Windows also
+    # mis-parses multi-line heredoc-bearing strings handed to `bash -c`,
+    # so the harness runs the generated code the same way production does.
+    handle, path = tempfile.mkstemp(prefix="npmplus-fixture-", suffix=".sh")
+    try:
+        with os.fdopen(handle, "w") as script:
+            script.write(code)
+        return subprocess.run(["bash", path], capture_output=True, text=True, env=env)
+    finally:
+        os.unlink(path)
+
 POSTURE = (
     "  - crowdsecurity/appsec-bot-challenge-scoring\n"
     "  - crowdsecurity/appsec-bot-challenge-scoring-balanced\n"
@@ -61,13 +74,10 @@ docker() {
 CROWDSEC_DIR="$FIXTURE_ROOT"
 DATA_DIR="$FIXTURE_ROOT/data"
 COMPOSE_FILE="$DATA_DIR/compose.yaml"
-''' + NORMALIZE + FUNCTION + "\nenable_crowdsec_bot_challenge\n"
-        return subprocess.run(
-            ["bash", "-c", code],
-            env=dict(os.environ, FIXTURE_ROOT=str(self.root),
-                     FAIL_INSTALL=str(fail_install).lower(),
-                     STUB_NO_RUNTIME_LINE=str(no_runtime_line).lower()),
-            capture_output=True, text=True)
+''' + NORMALIZE + CONFIGURED + FUNCTION + "\nenable_crowdsec_bot_challenge\n"
+        return run_bash_script(code, dict(os.environ, FIXTURE_ROOT=str(self.root),
+                                          FAIL_INSTALL=str(fail_install).lower(),
+                                          STUB_NO_RUNTIME_LINE=str(no_runtime_line).lower()))
 
     def test_posture_enabled_once_and_idempotent(self):
         for _ in range(2):
@@ -153,9 +163,7 @@ COMPOSE_FILE="$DATA_DIR/compose.yaml"
 enable_crowdsec_bot_challenge || echo "warning: bot challenge incomplete - run: setup-npmplus.sh --update" >&2
 echo UPDATE-CONTINUES
 '''
-        result = subprocess.run(["bash", "-c", code],
-                                env=dict(os.environ, FIXTURE_ROOT=str(self.root)),
-                                capture_output=True, text=True)
+        result = run_bash_script(code, dict(os.environ, FIXTURE_ROOT=str(self.root)))
         self.assertEqual(result.returncode, 0)
         self.assertIn("UPDATE-CONTINUES", result.stdout)
         self.assertIn("warning: bot challenge incomplete", result.stderr)
@@ -165,6 +173,28 @@ echo UPDATE-CONTINUES
         self.assertNotIn("restart crowdsec", calls)
         self.assertNotIn("crowdsec -t", calls)
         self.assertEqual(self.acquisition.read_text(), before)
+
+    def test_operator_threshold_choice_survives_merge(self):
+        # The docs ship balanced/strict/permissive as a pick-one set; --update
+        # must not re-add balanced after an operator switched to strict, and
+        # the chosen bundle must be hub-installed before its config is
+        # referenced (an uninstalled entry is a fatal agent error).
+        self.acquisition.write_text(self.acquisition.read_text().replace(
+            "  - crowdsecurity/appsec-default\n",
+            "  - crowdsecurity/appsec-default\n  - crowdsecurity/appsec-bot-challenge-scoring-strict\n"))
+        result = self.enable()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        after = self.acquisition.read_text()
+        self.assertIn("  - crowdsecurity/appsec-bot-challenge-scoring-strict", after)
+        self.assertNotIn("appsec-bot-challenge-scoring-balanced", after)
+        calls = (self.root / "calls").read_text()
+        self.assertIn("cscli collections install crowdsecurity/appsec-bot-challenge-strict", calls)
+        self.assertNotIn("appsec-bot-challenge-permissive", calls)
+        # Idempotent: strict counts as converged, so the second run is silent.
+        calls_before = len(calls.splitlines())
+        result = self.enable()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), calls_before)
 
     def test_foreign_npmplus_policy_is_refused(self):
         self.acquisition.write_text(self.acquisition.read_text().replace(
