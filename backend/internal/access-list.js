@@ -52,41 +52,38 @@ const internalAccessList = {
 			);
 		}
 
-		const row = await accessListModel.query().insertAndFetch({
-			name: data.name,
-			satisfy_any: data.satisfy_any,
-			pass_auth: data.pass_auth,
-			npmplus_geo_mode: data.npmplus_geo_mode,
-			npmplus_geo_countries: data.npmplus_geo_countries,
-			npmplus_geo_status: data.npmplus_geo_status,
-			npmplus_group: data.npmplus_group,
-			npmplus_notes: data.npmplus_notes,
-			owner_user_id: access.token.getUserId(1),
+		// Hash outside the transaction so its window stays write-only.
+		const items = [];
+		for (const item of data.items ?? []) {
+			items.push({ username: item.username, password: await bcrypt.hash(item.password, 6) });
+		}
+		const clients = (data.clients ?? []).map((client) => ({
+			address: client.address,
+			directive: client.directive,
+		}));
+
+		const row = await accessListModel.transaction(async (trx) => {
+			const inserted = await accessListModel.query(trx).insertAndFetch({
+				name: data.name,
+				satisfy_any: data.satisfy_any,
+				pass_auth: data.pass_auth,
+				npmplus_geo_mode: data.npmplus_geo_mode,
+				npmplus_geo_countries: data.npmplus_geo_countries,
+				npmplus_geo_status: data.npmplus_geo_status,
+				npmplus_group: data.npmplus_group,
+				npmplus_notes: data.npmplus_notes,
+				owner_user_id: access.token.getUserId(1),
+			});
+			for (const item of items) {
+				await accessListAuthModel.query(trx).insert({ access_list_id: inserted.id, ...item });
+			}
+			for (const client of clients) {
+				await accessListClientModel.query(trx).insert({ access_list_id: inserted.id, ...client });
+			}
+			return inserted;
 		});
 
 		data.id = row.id;
-
-		// Items
-		await Promise.all(
-			(data.items ?? []).map(async (item) =>
-				accessListAuthModel.query().insert({
-					access_list_id: row.id,
-					username: item.username,
-					password: await bcrypt.hash(item.password, 6),
-				}),
-			),
-		);
-
-		// Clients
-		await Promise.all(
-			(data.clients ?? []).map((client) =>
-				accessListClientModel.query().insert({
-					access_list_id: row.id,
-					address: client.address,
-					directive: client.directive,
-				}),
-			),
-		);
 
 		// re-fetch with expansions
 		const freshRow = await internalAccessList.get(access, {

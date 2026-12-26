@@ -896,3 +896,57 @@ archived. (6) WAF review: CRS stayed out-of-band during the window; its alerts
 reviewed; any promotion is deliberate. The window is 14 days. All six pass with
 evidence and the gate closes only on an explicit owner GO. Losses stated
 explicitly: honeypot, the 7-day auto-ban and the ban bridge (accepted).
+
+## Upstream merge resolution notes (December 26)
+
+Merged `upstream/develop@09625193` (36 commits) into develop. The upstream
+author absorbed a large batch of fork PRs during this window, so most
+"fork-side" hunks were the same changes in different dress; resolutions:
+
+- **certificate.js — took upstream wholesale.** Upstream folded the DNS
+  renewal into one `renewCertbot` branching on `npmplus_dns_provider` and
+  finished the `npmplus_dns_challenge` column drop (migration from our own
+  earlier PR is already shared). The fork's characterization test
+  `backend/test/certificate-dns.test.js` was ported to the merged API; all
+  contracts (unknown provider throws before any execFile, credential file is
+  deleted in `finally`, `--cert-name npm-<id>`) still pin. Kept the fork's
+  `fetchWithTimeout`/`readBoundedJson` on the site24x7 challenge tester and
+  the fork's stricter `address` schema pattern (hostnames allowed, nginx
+  metacharacters rejected — upstream's `ip-range` format would reject
+  hostnames).
+- **setup.js — upstream structure, fork resilience.** Kept upstream's
+  provider-map credential preloader, restored the fork's failure policy: a
+  missing optional DNS plugin warns and continues instead of aborting API
+  startup, and plugin install is skipped when nothing needs installing.
+  Upstream's unguarded `readdir` of the certbot dir would crash fresh boots;
+  the fork's ENOENT guard survived the auto-merge.
+- **AuthContext.jsx — kept the fork entirely** (5-minute rate-limit-aware
+  refresh, network errors must not log out during container updates,
+  full `queryClient.clear()` on logout, TOTP challenge guards). Upstream's
+  module-scope `restoreSession` + Suspense path was rejected; value shape is
+  identical either way. Router.jsx kept the fork's ErrorBoundary/AccountGate/
+  PrefetchTables/Crowdsec structure; upstream's eager-loading revert was not
+  needed because the fork never used `use(promise)` auth restore.
+- **ProxyHosts/Table.jsx — took upstream's `DestinationFormatter`** (covers
+  the fork's inline path/cu_/up_ cases and adds upstream count); the fork's
+  Anubis badge block was untouched. CertificateFormatter: upstream rewrite
+  already contained the fork's mTLS-optional port.
+- **npmplus.conf — fork CSP hardening kept**, upstream's goaccess
+  `error_page 401 =302 https://$host$is_request_port$request_port/` ported
+  into both fork goaccess locations. `$is_request_port`/`$request_port` are
+  resolved by the built image's module set, not repo configs — same as before
+  this merge; do not "fix" them.
+- **Translations:** en/de merged at key level (fork's 492 crowdsec/security
+  keys kept; upstream's 58 German rephrasings adopted; fork wording kept for
+  `certificates.request.subtitle` and `error.access.at-least-one`).
+- **Workflows:** upstream's pnpm v6.1.1 and create-pull-request v8.1.4 pins
+  adopted, `actions.lock` regenerated. The auto-merge had pulled upstream's
+  `node-version: 26.15.1` into lint-and-format.yml; reverted to `lts/*` per
+  the Node-24-forge-pin decision. Spellcheck keeps the fork's wider skip
+  list (crowdsec logos + animated docs svg).
+- **schema/common.json — fork patterns kept** (provider regex + address
+  pattern); `git grep` audit confirmed no upstream-added keys beyond those.
+
+`$host$is_request_port$request_port` port-reflection and every other
+documented invariant verified green by `node tests/security-invariants.mjs`
+before the merge commit.

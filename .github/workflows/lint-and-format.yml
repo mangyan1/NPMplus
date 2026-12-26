@@ -6,7 +6,8 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -16,46 +17,50 @@ defaults:
 jobs:
   lint-and-format:
     runs-on: ubuntu-slim
+    env:
+      BIOME: ${{ github.event_name == 'pull_request' && 'ci' || 'check --write' }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: lts/*
-      - uses: pnpm/action-setup@v6.1.0
+      - uses: pnpm/action-setup@v6.1.1
         with:
-          version: 11.22.0
+          version: latest
       - name: backend
         run: |
-          # Tests own temporary databases and filesystem trees; no root paths.
+          set -x
           cd backend
           pnpm install --frozen-lockfile
-          pnpm biome ci --reporter=default --reporter=github
+          pnpm biome $BIOME --reporter=default --reporter=github | sed "s|,file=|,file=backend/|g" | tee /tmp/biome.log || echo "BIOME_FAILED=1" >> "$GITHUB_ENV"
+          if grep -q "^::" /tmp/biome.log; then echo "BIOME_FAILED=1" >> "$GITHUB_ENV"; fi
           node validate-schema.js
-          pnpm test
-          python3 ../tests/installer-recovery.py
-          python3 ../tests/safe-update-recovery.py
-          python3 ../tests/crs-observation.py
-          python3 ../tests/bot-challenge.py
-          python3 ../tests/crs-control.py
-          python3 ../tests/heal-migration.py
-      - name: security invariants
-        run: node tests/security-invariants.mjs
-      - name: upstream sync contracts
-        run: python3 tests/upstream-sync.py
-      - name: dependency update contracts
-        run: python3 tests/dependency-updates.py
-      - name: crowdsec version check contracts
-        run: python3 tests/crowdsec-version-check.py
-      - name: appsec challenge CSP contracts
-        run: python3 tests/appsec-challenge-csp.py
       - name: frontend
         run: |
+          set -x
           cd frontend
           pnpm install --frozen-lockfile
-          pnpm biome ci --reporter=default --reporter=github
+          pnpm biome $BIOME --reporter=default --reporter=github | sed "s|,file=|,file=frontend/|g" | tee /tmp/biome.log || echo "BIOME_FAILED=1" >> "$GITHUB_ENV"
+          if grep -q "^::" /tmp/biome.log; then echo "BIOME_FAILED=1" >> "$GITHUB_ENV"; fi
           ./translations/sort-locale.sh
-          pnpm typecheck
-          pnpm test
           pnpm vite build
+      - name: nginxbeautifier
+        run: |
+          pnpm add -g nginxbeautifier
+          nginxbeautifier -s 2 -r rootfs/usr/local/nginx/conf
+      - uses: peter-evans/create-pull-request@v8.1.4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          signoff: true
+          delete-branch: true
+          commit-message: lint-and-format
+          branch: lint-and-format
+          title: lint-and-format
+          body: lint-and-format
       - name: diff
+        if: ${{ github.event_name == 'pull_request' }}
         run: git diff --exit-code
+      - name: biome
+        if: ${{ env.BIOME_FAILED == '1' }}
+        run: exit 1

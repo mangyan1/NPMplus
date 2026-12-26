@@ -1,32 +1,47 @@
 import { createPrivateKey, X509Certificate } from "node:crypto";
-import { mkdir, mkdtemp, open, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, open, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { domainToASCII } from "node:url";
 import { ZipArchive } from "archiver";
-import dayjs from "dayjs";
 import dnsPlugins from "../certbot/dns-plugins.json" with { type: "json" };
 import { fetchWithTimeout, readBoundedJson } from "../lib/bounded-fetch.js";
 import { installPlugin } from "../lib/certbot.js";
 import error from "../lib/error.js";
-import { pickCertificateFields } from "../lib/helpers.js";
+import { certificateFields, hasDuplicateDomains } from "../lib/helpers.js";
 import utils from "../lib/utils.js";
-import { debug, ssl as logger } from "../logger.js";
+import apiValidator from "../lib/validator/api.js";
+import { ssl as logger } from "../logger.js";
 import certificateModel from "../models/certificate.js";
 import deadHostModel from "../models/dead_host.js";
 import proxyHostModel from "../models/proxy_host.js";
 import redirectionHostModel from "../models/redirection_host.js";
 import streamModel from "../models/stream.js";
 import pjson from "../package.json" with { type: "json" };
+import { compiledSchema } from "../schema/index.js";
 import internalAuditLog from "./audit-log.js";
 import internalNginx from "./nginx.js";
 
 const cnPattern = /\bCN=(?<cn>[^\n]+)/iu;
+const renewalServerPattern = /^server = (?<server>.+)$/mu;
+const certificatePattern = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*/gu;
+
+const getNiceName = (domainNames) => {
+	const niceName = domainNames.join(", ");
+	if (niceName.length <= 255) return niceName;
+	const shown = [];
+	for (const domain of domainNames) {
+		if ([...shown, domain, "..."].join(", ").length > 255) break;
+		shown.push(domain);
+	}
+	return [...shown, "..."].join(", ");
+};
 
 const internalCertificate = {
 	allowedSslFiles: ["certificate", "certificate_key"],
-	intervalTimeout: 1000 * 60 * 60 * (Number.parseInt(process.env.CERTBOT_RUN_INTERVAL, 10) || 3),
+	intervalTimeout: 1000 * 60 * 60 * Number.parseInt(process.env.CERTBOT_RUN_INTERVAL, 10),
 	interval: null,
 	intervalProcessing: false,
 
@@ -74,31 +89,27 @@ const internalCertificate = {
 				logger.error(err);
 			}
 
-			const certificates = await certificateModel.query().where("is_deleted", 0).andWhere("provider", "acme");
+			for (const certificate of await certificateModel.query().where("provider", "acme")) {
+				try {
+					const certInfo = await internalCertificate.getCertificateInfoFromFile(
+						`/data/tls/certbot/live/npm-${certificate.id}/fullchain.pem`,
+					);
 
-			if (certificates && certificates.length > 0) {
-				const updatePromises = certificates.map(async (certificate) => {
-					try {
-						const certInfo = await internalCertificate.getCertificateInfoFromFile(
-							`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
-						);
-
-						await certificateModel
-							.query()
-							.where("id", certificate.id)
-							.andWhere("provider", "acme")
-							.patch({
-								expires_on: dayjs.unix(certInfo.dates.to).format("YYYY-MM-DD HH:mm:ss"),
-							});
-					} catch (err) {
-						// Don't want to stop the train here, just log the error
-						logger.error(err);
-					}
-				});
-
-				await Promise.all(updatePromises);
-				logger.info("Renew Complete");
+					await certificateModel
+						.query()
+						.where("id", certificate.id)
+						.andWhere("provider", "acme")
+						.patch({
+							nice_name: getNiceName(certificate.domain_names),
+							expires_on: new Date(certInfo.dates.to * 1000).toISOString().slice(0, 19).replace("T", " "),
+						});
+				} catch (err) {
+					// Don't want to stop the train here, just log the error
+					logger.error(err);
+				}
 			}
+
+			logger.info("Renew Complete");
 		} catch (err) {
 			logger.error(err);
 		} finally {
@@ -115,8 +126,33 @@ const internalCertificate = {
 		access.can("certificates:manage");
 		data.owner_user_id = access.token.getUserId(1);
 
+		if (data.provider !== "acme" && certificateFields.some((key) => key in data)) {
+			throw new error.ValidationError("DNS challenge and reuse key require an ACME certificate");
+		}
+
+		if (!data.npmplus_dns_provider) {
+			delete data.npmplus_dns_provider_credentials;
+			delete data.npmplus_propagation_seconds;
+		}
+
+		const propagationSeconds = data.npmplus_propagation_seconds ?? null;
+		if (
+			propagationSeconds !== null &&
+			(!Number.isInteger(propagationSeconds) || propagationSeconds < 1 || propagationSeconds > 3600)
+		) {
+			throw new error.ValidationError("DNS propagation seconds need to be empty or between 1 and 3600");
+		}
+
 		if (data.provider === "acme") {
-			data.nice_name = data.domain_names.join(", ");
+			if (!data.domain_names?.length) {
+				throw new error.ValidationError("ACME certificates need domain names");
+			}
+			if (hasDuplicateDomains(data.domain_names)) {
+				throw new error.ValidationError("Domain names need to be unique");
+			}
+			data.nice_name = getNiceName(data.domain_names);
+		} else if (!data.nice_name || data.domain_names !== undefined) {
+			throw new error.ValidationError("Custom and mTLS certificates need a name and no domain names");
 		}
 
 		// this command really should clean up and delete the cert if it can't fully succeed
@@ -133,22 +169,16 @@ const internalCertificate = {
 
 				// At this point, the ACME cert should exist on disk.
 				// Lets get the expiry date from the file and update the row silently
-				try {
-					const certInfo = await internalCertificate.getCertificateInfoFromFile(
-						`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
-					);
-					const savedRow = await certificateModel.query().patchAndFetchById(certificate.id, {
-						expires_on: dayjs.unix(certInfo.dates.to).format("YYYY-MM-DD HH:mm:ss"),
-					});
+				const certInfo = await internalCertificate.getCertificateInfoFromFile(
+					`/data/tls/certbot/live/npm-${certificate.id}/fullchain.pem`,
+				);
+				const savedRow = await certificateModel.query().patchAndFetchById(certificate.id, {
+					expires_on: new Date(certInfo.dates.to * 1000).toISOString().slice(0, 19).replace("T", " "),
+				});
 
-					await internalCertificate.addCreatedAuditLog(access, savedRow);
+				await internalCertificate.addCreatedAuditLog(access, savedRow);
 
-					return savedRow;
-				} catch (err) {
-					// Delete the certificate from the database if it was not created successfully
-					await certificateModel.query().deleteById(certificate.id);
-					throw err;
-				}
+				return savedRow;
 			}
 		} catch (err) {
 			// Delete the certificate here. This is a hard delete, since it never existed properly
@@ -185,13 +215,6 @@ const internalCertificate = {
 		access.can("certificates:manage");
 		const row = await internalCertificate.get(access, { id: data.id });
 
-		if (row.id !== data.id) {
-			// Sanity check that something crazy hasn't happened
-			throw new error.InternalValidationError(
-				`Certificate could not be updated, IDs do not match: ${row.id} !== ${data.id}`,
-			);
-		}
-
 		const savedRow = await certificateModel.query().patchAndFetchById(row.id, data);
 
 		// Add to audit log
@@ -212,7 +235,7 @@ const internalCertificate = {
 	 */
 	get: async (access, data) => {
 		access.can("certificates:view");
-		const query = certificateModel.query().where("is_deleted", 0).andWhere("id", data.id).first();
+		const query = certificateModel.query().where("id", data.id).first();
 
 		if (access.visibility !== "all") {
 			query.andWhere("owner_user_id", access.token.getUserId(1));
@@ -221,6 +244,14 @@ const internalCertificate = {
 		const row = await query;
 		if (!row?.id) {
 			throw new error.ItemNotFoundError(data.id);
+		}
+		if (data.mtls !== undefined && (row.provider === "mtls") !== data.mtls) {
+			throw new error.ValidationError(
+				`Certificate #${row.id} ${data.mtls ? "is not an mTLS certificate" : "is an mTLS certificate"}`,
+			);
+		}
+		if (data.mtls !== undefined && !existsSync(internalCertificate.getCertFile(row))) {
+			throw new error.ValidationError(`Certificate #${row.id} has no certificate files`);
 		}
 
 		return row;
@@ -232,63 +263,63 @@ const internalCertificate = {
 	 * @param   {Number}  data.id
 	 * @returns {Promise}
 	 */
-	download: async (access, data) => {
+	download: async (access, data, dir) => {
 		access.can("certificates:manage");
 		const certificate = await internalCertificate.get(access, data);
+
+		let zipDirectory;
+		let fileNames;
 		if (certificate.provider === "acme") {
-			const zipDirectory = internalCertificate.getLiveCertPath(data.id);
-			try {
-				await stat(zipDirectory);
-			} catch (err) {
-				throw new error.ItemNotFoundError(`Certificate ${certificate.nice_name} does not exists`, err);
-			}
-
-			const certFiles = [];
-			for (const fileName of ["fullchain.pem", "privkey.pem"]) {
-				try {
-					certFiles.push(await realpath(path.join(zipDirectory, fileName)));
-				} catch (err) {
-					throw new error.ItemNotFoundError(
-						`Certificate ${certificate.nice_name} is missing ${fileName}`,
-						err,
-					);
-				}
-			}
-
-			const opName = path.join(await mkdtemp(path.join(tmpdir(), "npm-")), `npm-${data.id}-${Date.now()}.zip`);
-
-			await internalCertificate.zipFiles(certFiles, opName);
-			debug(logger, "zip completed : ", opName);
-			return {
-				fileName: opName,
-			};
+			zipDirectory = `/data/tls/certbot/live/npm-${data.id}`;
+			fileNames = ["fullchain.pem", "privkey.pem"];
+		} else if (certificate.provider === "mtls") {
+			const mtlsFile = internalCertificate.getCertFile(certificate);
+			zipDirectory = path.dirname(mtlsFile);
+			fileNames = [path.basename(mtlsFile)];
+		} else {
+			zipDirectory = `/data/tls/custom/npm-${data.id}`;
+			fileNames = ["fullchain.pem", "privkey.pem"];
 		}
-		throw new error.ValidationError("Only Certbot certificates can be downloaded");
+
+		try {
+			await stat(zipDirectory);
+		} catch (err) {
+			throw new error.ItemNotFoundError(`Certificate ${certificate.nice_name} does not exists`, { cause: err });
+		}
+
+		const certFiles = [];
+		for (const fileName of fileNames) {
+			try {
+				certFiles.push([fileName, await realpath(path.join(zipDirectory, fileName))]);
+			} catch (err) {
+				throw new error.ItemNotFoundError(`Certificate ${certificate.nice_name} is missing ${fileName}`, {
+					cause: err,
+				});
+			}
+		}
+
+		const opName = path.join(dir, `npm-${data.id}-${Date.now()}.zip`);
+
+		await internalCertificate.zipFiles(certFiles, opName);
+		logger.debug("zip completed : ", opName);
+		return {
+			fileName: opName,
+		};
 	},
 
 	/**
-	 * @param   {String[]}  source
+	 * @param   {Array[]}  source
 	 * @param   {String}  out
 	 * @returns {Promise}
 	 */
 	zipFiles: async (source, out) => {
-		const file = await open(out, "w");
-		const stream = file.createWriteStream();
 		const archive = new ZipArchive({ zlib: { level: 9 } });
+		archive.on("warning", (err) => archive.destroy(err));
+		const written = pipeline(archive, (await open(out, "w")).createWriteStream());
 
-		return new Promise((resolve, reject) => {
-			stream.on("close", resolve);
-			archive.on("warning", reject);
-			archive.on("error", reject);
+		for (const [name, filePath] of source) archive.file(filePath, { name });
 
-			archive.pipe(stream);
-
-			for (const filePath of source) {
-				archive.file(filePath, { name: path.basename(filePath) });
-			}
-
-			archive.finalize();
-		});
+		await Promise.all([written, archive.finalize()]);
 	},
 
 	/**
@@ -302,25 +333,23 @@ const internalCertificate = {
 		access.can("certificates:manage");
 		const row = await internalCertificate.get(access, { id: data.id });
 
-		if (!row?.id) {
-			throw new error.ItemNotFoundError(data.id);
+		if (row.id === Number(process.env.DEFAULT_CERT_ID)) {
+			throw new error.ValidationError("Certificate is still in use by the default host");
 		}
 
 		for (const hostModel of [proxyHostModel, redirectionHostModel, deadHostModel, streamModel]) {
 			if (
 				(await hostModel
 					.query()
-					.where("is_deleted", 0)
-					.andWhere((qb) => qb.where("certificate_id", row.id).orWhere("npmplus_mtls_certificate_id", row.id))
+					.where("certificate_id", row.id)
+					.orWhere("npmplus_mtls_certificate_id", row.id)
 					.resultSize()) > 0
 			) {
 				throw new error.ValidationError("Certificate is still in use");
 			}
 		}
 
-		await certificateModel.query().where("id", row.id).patch({
-			is_deleted: 1,
-		});
+		await certificateModel.query().deleteById(row.id);
 
 		// Add to audit log
 		await internalAuditLog.add(access, {
@@ -333,7 +362,7 @@ const internalCertificate = {
 			// Revoke the cert
 			await internalCertificate.revokeCertbot(row);
 		} else if (row.provider === "mtls") {
-			await rm(`/data/tls/mtls/npm-${row.id}.pem`, { force: true });
+			await rm(internalCertificate.getCertFile(row), { force: true });
 		} else {
 			await rm(`/data/tls/custom/npm-${row.id}`, { force: true, recursive: true });
 			await rm(`/data/tls/custom/npm-${row.id}.der`, { force: true });
@@ -346,15 +375,13 @@ const internalCertificate = {
 	 *
 	 * @param   {Access}  access
 	 * @param   {Array}   [expand]
-	 * @param   {String}  [searchQuery]
 	 * @returns {Promise}
 	 */
-	getAll: async (access, expand, searchQuery) => {
+	getAll: async (access, expand) => {
 		access.can("certificates:view");
 
 		const query = certificateModel
 			.query()
-			.where("is_deleted", 0)
 			.groupBy("id")
 			.allowGraph(
 				"[owner,proxy_hosts,redirection_hosts,dead_hosts,streams,mtls_proxy_hosts,mtls_redirection_hosts,mtls_dead_hosts,mtls_streams]",
@@ -365,36 +392,44 @@ const internalCertificate = {
 			query.andWhere("owner_user_id", access.token.getUserId(1));
 		}
 
-		// Query is used for searching
-		if (typeof searchQuery === "string") {
-			query.where(function () {
-				this.where("nice_name", "like", `%${searchQuery}%`);
-			});
+		if (expand) {
+			query
+				.withGraphFetched(`[${expand.join(", ")}]`)
+				.modifyGraph("owner", (builder) => builder.select("id", "name", "avatar"))
+				.modifyGraph(
+					"[proxy_hosts, redirection_hosts, dead_hosts, mtls_proxy_hosts, mtls_redirection_hosts, mtls_dead_hosts]",
+					(builder) => builder.select("id", "domain_names"),
+				)
+				.modifyGraph("[streams, mtls_streams]", (builder) =>
+					builder.select("id", "incoming_port", "npmplus_name"),
+				);
 		}
 
-		if (typeof expand !== "undefined" && expand !== null) {
-			query.withGraphFetched(`[${expand.join(", ")}]`);
-		}
-
-		return await query;
+		const rows = await query;
+		for (const row of rows) row.is_default = row.id === Number(process.env.DEFAULT_CERT_ID);
+		return rows;
 	},
 
 	/**
 	 * Report use
 	 *
-	 * @param   {Number}  userId
-	 * @param   {String}  visibility
+	 * @param   {Access}  access
 	 * @returns {Promise}
 	 */
-	getCount: async (userId, visibility) => {
-		const query = certificateModel.query().count("id as count").where("is_deleted", 0);
-
-		if (visibility !== "all") {
-			query.andWhere("owner_user_id", userId);
+	getCount: (access) => {
+		try {
+			access.can("certificates:view");
+		} catch {
+			return 0;
 		}
 
-		const row = await query.first();
-		return Number.parseInt(row.count, 10);
+		const query = certificateModel.query();
+
+		if (access.visibility !== "all") {
+			query.andWhere("owner_user_id", access.token.getUserId(1));
+		}
+
+		return query.resultSize();
 	},
 
 	/**
@@ -409,7 +444,7 @@ const internalCertificate = {
 		logger.info("Writing Custom Certificate:", certificate.id);
 
 		if (certificate.provider === "mtls") {
-			await writeFile(`/data/tls/mtls/npm-${certificate.id}.pem`, certificate.certificate);
+			await writeFile(internalCertificate.getCertFile(certificate), certificate.certificate);
 			return;
 		}
 
@@ -418,6 +453,9 @@ const internalCertificate = {
 		await mkdir(dir, { recursive: true });
 		await writeFile(`${dir}/fullchain.pem`, certificate.certificate);
 		await writeFile(`${dir}/privkey.pem`, certificate.certificate_key);
+		const certs = certificate.certificate.match(certificatePattern);
+		await writeFile(`${dir}/cert.pem`, certs[0]);
+		await writeFile(`${dir}/chain.pem`, certs.slice(1).join(""));
 	},
 
 	/**
@@ -426,12 +464,17 @@ const internalCertificate = {
 	 * @param   {Array}    data.domain_names
 	 * @returns {Promise}
 	 */
-	createQuickCertificate: (access, data) =>
-		internalCertificate.create(access, {
-			provider: "acme",
-			domain_names: data.domain_names,
-			...pickCertificateFields(data),
-		}),
+	createQuickCertificate: (access, data) => {
+		const certificate = { provider: "acme", domain_names: data.domain_names };
+		for (const key of certificateFields) if (key in data) certificate[key] = data[key];
+		return internalCertificate.create(
+			access,
+			apiValidator(
+				compiledSchema.paths["/nginx/certificates"].post.requestBody.content["application/json"].schema,
+				certificate,
+			),
+		);
+	},
 
 	/**
 	 * Validates that the certs provided are good.
@@ -446,16 +489,28 @@ const internalCertificate = {
 		access.can("certificates:manage");
 		const finalData = {};
 		for (const [name, [file]] of Object.entries(data.files)) {
-			if (internalCertificate.allowedSslFiles.includes(name)) {
-				const content = file.buffer.toString();
-				let res;
-				if (name === "certificate_key") {
-					res = internalCertificate.checkPrivateKey(content);
-				} else {
-					res = internalCertificate.getCertificateInfo(content, true);
-				}
-				finalData[name] = res;
+			if (!internalCertificate.allowedSslFiles.includes(name)) continue;
+			const content = file.buffer.toString();
+			if (name === "certificate_key") {
+				finalData[name] = internalCertificate.checkPrivateKey(content);
+			} else if (
+				content.split("-----BEGIN CERTIFICATE-----").length - 1 !==
+				(content.match(certificatePattern)?.length ?? 0)
+			) {
+				throw new error.ValidationError("Certificate file contains an incomplete certificate");
+			} else {
+				finalData[name] = internalCertificate.getCertificateInfo(content, true);
 			}
+		}
+
+		if (
+			finalData.certificate &&
+			finalData.certificate_key &&
+			!new X509Certificate(data.files.certificate[0].buffer).checkPrivateKey(
+				createPrivateKey(data.files.certificate_key[0].buffer),
+			)
+		) {
+			throw new error.ValidationError("Certificate Key does not match the Certificate");
 		}
 
 		return finalData;
@@ -476,10 +531,8 @@ const internalCertificate = {
 		const isMtls = row.provider === "mtls";
 
 		const validations = internalCertificate.validate(access, data);
-		if (typeof validations.certificate === "undefined") {
-			throw new error.ValidationError("Certificate file was not provided");
-		}
-		if (!isMtls && typeof validations.certificate_key === "undefined") {
+		if (validations.certificate === undefined) throw new error.ValidationError("Certificate file was not provided");
+		if (!isMtls && validations.certificate_key === undefined) {
 			throw new error.ValidationError("Certificate Key file was not provided");
 		}
 
@@ -492,7 +545,7 @@ const internalCertificate = {
 
 		const certificate = await internalCertificate.update(access, {
 			id: data.id,
-			expires_on: dayjs.unix(validations.certificate.dates.to).format("YYYY-MM-DD HH:mm:ss"),
+			expires_on: new Date(validations.certificate.dates.to * 1000).toISOString().slice(0, 19).replace("T", " "),
 			domain_names: validations.certificate.cn,
 		});
 
@@ -512,7 +565,7 @@ const internalCertificate = {
 			createPrivateKey(privateKey);
 			return true;
 		} catch (err) {
-			throw new error.ValidationError(`Certificate Key is not valid (${err.message})`, err);
+			throw new error.ValidationError(`Certificate Key is not valid (${err.message})`, undefined, { cause: err });
 		}
 	},
 
@@ -530,25 +583,24 @@ const internalCertificate = {
 			const cert = new X509Certificate(certificate);
 
 			if (cert.subjectAltName) {
-				certData.cn = cert.subjectAltName.split(", ").map((entry) => {
-					const firstColonIdx = entry.indexOf(":");
-					return firstColonIdx === -1 ? entry.trim() : entry.slice(firstColonIdx + 1).trim();
-				});
+				certData.cn = cert.subjectAltName
+					.split(", ")
+					.map((entry) => entry.slice(entry.indexOf(":") + 1).trim());
 			} else {
 				const cnMatch = cnPattern.exec(cert.subject);
-				if (cnMatch?.[1]) {
-					certData.cn = [cnMatch[1].trim()];
+				if (cnMatch?.groups.cn) {
+					certData.cn = [cnMatch.groups.cn.trim()];
 				} else {
 					certData.cn = [];
 				}
 			}
 
 			if (cert.issuer) {
-				certData.issuer = cert.issuer.replace(/\n/gu, ", ");
+				certData.issuer = cert.issuer.replaceAll("\n", ", ");
 			}
 
-			const validFrom = Math.floor(new Date(cert.validFrom).getTime() / 1000);
-			const validTo = Math.floor(new Date(cert.validTo).getTime() / 1000);
+			const validFrom = Math.floor(cert.validFromDate.getTime() / 1000);
+			const validTo = Math.floor(cert.validToDate.getTime() / 1000);
 
 			if (Number.isNaN(validFrom) || Number.isNaN(validTo)) {
 				throw new error.ValidationError("Could not determine dates from certificate");
@@ -566,7 +618,7 @@ const internalCertificate = {
 
 			return certData;
 		} catch (err) {
-			throw new error.ValidationError(`Certificate is not valid (${err.message})`, err);
+			throw new error.ValidationError(`Certificate is not valid (${err.message})`, undefined, { cause: err });
 		}
 	},
 
@@ -620,7 +672,7 @@ const internalCertificate = {
 	requestCertbotWithDnsChallenge: async (certificate) => {
 		const dnsPlugin = dnsPlugins[certificate.npmplus_dns_provider];
 		if (!dnsPlugin) {
-			throw new Error(`Unknown DNS provider '${certificate.npmplus_dns_provider}'`);
+			throw new error.ValidationError(`Unknown DNS provider '${certificate.npmplus_dns_provider}'`);
 		}
 		await installPlugin(certificate.npmplus_dns_provider);
 
@@ -648,9 +700,8 @@ const internalCertificate = {
 				`--${dnsPlugin.full_plugin_name}-credentials`,
 				credentialsLocation,
 				...(certificate.npmplus_propagation_seconds > 0
-					? [`--${dnsPlugin.full_plugin_name}-propagation-seconds`]
+					? [`--${dnsPlugin.full_plugin_name}-propagation-seconds`, certificate.npmplus_propagation_seconds]
 					: []),
-				...(certificate.npmplus_propagation_seconds > 0 ? [certificate.npmplus_propagation_seconds] : []),
 			]);
 			logger.info(result);
 			return result;
@@ -671,39 +722,26 @@ const internalCertificate = {
 		const certificate = await internalCertificate.get(access, data);
 
 		if (certificate.provider === "acme") {
-			const renewMethod = certificate.npmplus_dns_challenge
-				? internalCertificate.renewCertbotWithDnsChallenge
-				: internalCertificate.renewCertbot;
-
-			await renewMethod(certificate);
+			await internalCertificate.renewCertbot(certificate);
 			const certInfo = await internalCertificate.getCertificateInfoFromFile(
-				`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
+				`/data/tls/certbot/live/npm-${certificate.id}/fullchain.pem`,
 			);
 
 			const updatedCertificate = await certificateModel.query().patchAndFetchById(certificate.id, {
-				expires_on: dayjs.unix(certInfo.dates.to).format("YYYY-MM-DD HH:mm:ss"),
+				nice_name: getNiceName(certificate.domain_names),
+				expires_on: new Date(certInfo.dates.to * 1000).toISOString().slice(0, 19).replace("T", " "),
 			});
 
-			const finalize = async () => {
+			try {
+				await internalNginx.reload();
+			} finally {
 				// Add to audit log
 				await internalAuditLog.add(access, {
-					action: "updated",
+					action: "renewed",
 					object_type: "certificate",
 					meta: updatedCertificate,
 				});
-			};
-			try {
-				await internalNginx.reload();
-			} catch (operationError) {
-				// the audit write must never replace the operation's own error
-				try {
-					await finalize();
-				} catch (cleanupError) {
-					logger.error(`Error auditing certificate renew ${updatedCertificate.id}: ${cleanupError.message}`);
-				}
-				throw operationError;
 			}
-			await finalize();
 
 			return updatedCertificate;
 		}
@@ -716,71 +754,19 @@ const internalCertificate = {
 	 * @returns {Promise}
 	 */
 	renewCertbot: async (certificate) => {
-		logger.info(
-			`Renewing Certbot certificates for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
-		);
-
-		try {
-			const revokeResult = await utils.execFile("certbot", [
-				"--config",
-				"/etc/certbot.ini",
-				"revoke",
-				"--cert-name",
-				`npm-${certificate.id}`,
-				"--reason",
-				"superseded",
-				"--no-delete-after-revoke",
-			]);
-			logger.info(revokeResult);
-		} catch {
-			// do nothing
-		}
-
-		const renewResult = await utils.execFile("certbot", [
-			"--config",
-			"/etc/certbot.ini",
-			"renew",
-			"--server",
-			process.env.ACME_SERVER,
-			"--cert-name",
-			`npm-${certificate.id}`,
-			"--new-key",
-			"--force-renewal",
-		]);
-		logger.info(renewResult);
-
-		return renewResult;
-	},
-
-	/**
-	 * @param   {Object}  certificate   the certificate row
-	 * @returns {Promise}
-	 */
-	renewCertbotWithDnsChallenge: async (certificate) => {
 		const dnsPlugin = dnsPlugins[certificate.npmplus_dns_provider];
-		if (!dnsPlugin) {
-			throw new Error(`Unknown DNS provider '${certificate.npmplus_dns_provider}'`);
+		if (certificate.npmplus_dns_provider && !dnsPlugin) {
+			throw new error.ValidationError(`Unknown DNS provider '${certificate.npmplus_dns_provider}'`);
 		}
 
 		logger.info(
-			`Renewing Certbot certificates via ${dnsPlugin.name} for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
+			`Renewing ACME certificates ${dnsPlugin ? `via ${dnsPlugin.name} ` : ""}for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
 		);
 
-		try {
-			const revokeResult = await utils.execFile("certbot", [
-				"--config",
-				"/etc/certbot.ini",
-				"revoke",
-				"--cert-name",
-				`npm-${certificate.id}`,
-				"--reason",
-				"superseded",
-				"--no-delete-after-revoke",
-			]);
-			logger.info(revokeResult);
-		} catch {
-			// do nothing
-		}
+		const oldCertPath = await realpath(`/data/tls/certbot/live/npm-${certificate.id}/cert.pem`);
+		const oldServer = (await readFile(`/data/tls/certbot/renewal/npm-${certificate.id}.conf`, "utf8")).match(
+			renewalServerPattern,
+		)?.groups.server;
 
 		const renewResult = await utils.execFile("certbot", [
 			"--config",
@@ -794,18 +780,34 @@ const internalCertificate = {
 			"--force-renewal",
 		]);
 		logger.info(renewResult);
+
+		try {
+			const revokeResult = await utils.execFile("certbot", [
+				"--config",
+				"/etc/certbot.ini",
+				"revoke",
+				"--server",
+				oldServer,
+				"--cert-path",
+				oldCertPath,
+				"--reason",
+				"superseded",
+				"--no-delete-after-revoke",
+			]);
+			logger.info(revokeResult);
+		} catch {
+			// do nothing
+		}
+
 		return renewResult;
 	},
 
 	/**
 	 * @param   {Object}  certificate    the certificate row
-	 * @param   {Boolean} [throwErrors]
 	 * @returns {Promise}
 	 */
-	revokeCertbot: async (certificate, throwErrors) => {
-		logger.info(
-			`Revoking Certbot certificates for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
-		);
+	revokeCertbot: async (certificate) => {
+		logger.info(`Revoking ACME certificates for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`);
 
 		try {
 			const result = await utils.execFile("certbot", [
@@ -816,16 +818,11 @@ const internalCertificate = {
 				`npm-${certificate.id}`,
 				"--reason",
 				"unspecified",
-				"--delete-after-revoke",
+				"--no-delete-after-revoke",
 			]);
-			await rm(`/data/tls/certbot/live/npm-${certificate.id}.der`, { force: true });
 			logger.info(result);
-			return result;
 		} catch (err) {
 			logger.error(err.message);
-			if (throwErrors) {
-				throw err;
-			}
 		}
 
 		await internalCertificate.removeCertbotFiles(certificate.id);
@@ -850,23 +847,18 @@ const internalCertificate = {
 	 * @returns
 	 */
 	testHttpsChallenge: async (access, payload) => {
-		access.can("certificates:view");
+		access.can("certificates:manage");
 
-		// Create a test challenge file
 		await writeFile("/data/tls/certbot/acme-challenge/.well-known/acme-challenge/test-challenge", "Success", {
 			encoding: "utf8",
 		});
 
-		const results = [];
-
-		for (const domain of payload.domains) {
-			results.push({
+		return Promise.all(
+			payload.domains.map(async (domain) => ({
 				domain,
 				status: await internalCertificate.performTestForDomain(domain),
-			});
-		}
-
-		return results;
+			})),
+		);
 	},
 
 	performTestForDomain: async (domain) => {
@@ -949,7 +941,11 @@ const internalCertificate = {
 		return `other:${result.responsecode}`;
 	},
 
-	getLiveCertPath: (certificateId) => `/data/tls/certbot/live/npm-${certificateId}`,
+	getCertFile: ({ id, provider }) => {
+		if (provider === "acme") return `/data/tls/certbot/live/npm-${id}/fullchain.pem`;
+		if (provider === "mtls") return `/data/tls/mtls/npm-${id}.pem`;
+		return `/data/tls/custom/npm-${id}/fullchain.pem`;
+	},
 };
 
 export default internalCertificate;

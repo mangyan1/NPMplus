@@ -1,17 +1,16 @@
 import crypto from "node:crypto";
 import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import dnsPlugins from "./certbot/dns-plugins.json" with { type: "json" };
 import internalCertificate from "./internal/certificate.js";
 import internalHost from "./internal/host.js";
 import internalNginx from "./internal/nginx.js";
 import internalProxyHost from "./internal/proxy-host.js";
-import internalProxyHostAccessList from "./internal/proxy-host-access-list.js";
 import { internalProxyUpstream, internalStreamUpstream } from "./internal/upstream.js";
 import internalUser from "./internal/user.js";
 import Access from "./lib/access.js";
 import { installPlugins } from "./lib/certbot.js";
 import errs from "./lib/error.js";
 import { readSecret } from "./lib/helpers.js";
-import utils from "./lib/utils.js";
 import { setup as logger } from "./logger.js";
 import certificateModel from "./models/certificate.js";
 import deadModel from "./models/dead_host.js";
@@ -78,6 +77,7 @@ const removeSetupToken = async () => {
 		if (err.code !== "ENOENT") throw err;
 	}
 };
+
 const regRenewalConf = /^npm-(?<id>\d+)\.conf$/u;
 
 /**
@@ -100,13 +100,8 @@ const setupDefaultUser = async () => {
 		return;
 	}
 
-	const initialAdminEmail = (await readSecret("INITIAL_ADMIN_EMAIL"))?.toLowerCase().trim();
+	const initialAdminEmail = await readSecret("INITIAL_ADMIN_EMAIL");
 	const initialAdminPassword = await readSecret("INITIAL_ADMIN_PASSWORD");
-
-	// This will only create a new user when there are no active users in the database
-	// and the email plus either the password value or password file are set.
-	// Otherwise, users should be shown the setup wizard in the frontend.
-	// I'm keeping this legacy behavior in case some people are automating deployments.
 
 	if (!initialAdminEmail || !initialAdminPassword) {
 		return;
@@ -149,9 +144,7 @@ const setupDefaultSettings = async () => {
 		);
 	}
 
-	if ((await settingModel.query().select("id").where({ id: "oidc-config" }).first())?.id) {
-		await settingModel.query().deleteById("oidc-config");
-	}
+	await settingModel.query().deleteById("oidc-config");
 
 	const defaultSite = await settingModel.query().where({ id: "default-site" }).first();
 	try {
@@ -168,35 +161,35 @@ const setupDefaultSettings = async () => {
  * @returns {Promise}
  */
 const setupCertbotPlugins = async () => {
-	const certificates = await certificateModel.query().where("is_deleted", 0).andWhere("provider", "acme");
+	const plugins = [];
 
-	if (certificates?.length > 0) {
-		const plugins = [];
-
-		for (const certificate of certificates) {
-			if (certificate.npmplus_dns_challenge) {
-				if (plugins.indexOf(certificate.npmplus_dns_provider) === -1) {
-					plugins.push(certificate.npmplus_dns_provider);
-				}
-
-				await writeFile(
-					`/tmp/certbot-credentials/credentials-${certificate.id}`,
-					certificate.npmplus_dns_provider_credentials,
-					{ mode: 0o600 },
+	for (const certificate of await certificateModel.query().where("provider", "acme")) {
+		if (certificate.npmplus_dns_provider) {
+			if (dnsPlugins[certificate.npmplus_dns_provider]?.package_name === undefined) {
+				logger.warn(
+					`Unknown DNS provider '${certificate.npmplus_dns_provider}' for Cert #${certificate.id}, skipping Certbot plugin installation`,
 				);
+			} else if (!plugins.includes(certificate.npmplus_dns_provider)) {
+				plugins.push(certificate.npmplus_dns_provider);
 			}
-		}
 
-		if (plugins.length > 0) {
-			try {
-				await installPlugins(plugins);
-				logger.info(`Certbot plugins are available: ${plugins.join(", ")}`);
-			} catch (err) {
-				// A missing optional DNS plugin must not keep the API offline. The
-				// affected renewal will fail explicitly until the operator uses an
-				// image that contains the reviewed plugin.
-				logger.warn(`Certbot plugin preload skipped: ${err.message}`);
-			}
+			await writeFile(
+				`/tmp/certbot-credentials/credentials-${certificate.id}`,
+				certificate.npmplus_dns_provider_credentials,
+				{ mode: 0o600 },
+			);
+		}
+	}
+
+	if (plugins.length > 0) {
+		try {
+			await installPlugins(plugins);
+			logger.info(`Certbot plugins are available: ${plugins.join(", ")}`);
+		} catch (err) {
+			// A missing optional DNS plugin must not keep the API offline. The
+			// affected renewal will fail explicitly until the operator uses an
+			// image that contains the reviewed plugin.
+			logger.warn(`Certbot plugin preload skipped: ${err.message}`);
 		}
 	}
 };
@@ -209,15 +202,7 @@ const setupCertbotPlugins = async () => {
 const removeOrphanedCertbotFiles = async () => {
 	const ids = new Set((await certificateModel.query().where("provider", "acme").select("id")).map(({ id }) => id));
 
-	let renewalFiles;
-	try {
-		renewalFiles = await readdir("/data/tls/certbot/renewal");
-	} catch (err) {
-		if (err?.code === "ENOENT") return;
-		throw err;
-	}
-
-	for (const file of renewalFiles) {
+	for (const file of await readdir("/data/tls/certbot/renewal")) {
 		const id = Number(file.match(regRenewalConf)?.groups.id);
 		if (!id || ids.has(id)) continue;
 		await internalCertificate.removeCertbotFiles(id);
@@ -244,61 +229,28 @@ const regenerateAllHosts = async () => {
 
 		const proxyHosts = await proxyModel
 			.query()
-			.where("is_deleted", 0)
-			.andWhere("enabled", 1)
+			.where("enabled", 1)
 			.withGraphFetched("[access_lists.[clients,items],certificate,locations.access_lists.[clients,items]]");
-
-		if (proxyHosts?.length > 0) {
-			// locations dont contain access list objects, so prepopulate them before generating the nginx files
-			const updatedProxyHosts = await Promise.all(
-				proxyHosts.map((host) => {
-					const cleanedHost = internalProxyHostAccessList.cleanAccessListTypes(host);
-					return internalProxyHostAccessList.populateLocationAccessLists(cleanedHost);
-				}),
-			);
-
-			for (const host of updatedProxyHosts) {
-				await internalNginx.configure(proxyModel, "proxy_host", host, { skipReload: true });
-			}
+		for (const host of proxyHosts) {
+			await internalNginx.configure(proxyModel, "proxy_host", host, { skipReload: true });
 		}
 
-		const redirectionHosts = await redirectionModel
-			.query()
-			.where("is_deleted", 0)
-			.andWhere("enabled", 1)
-			.withGraphFetched("certificate");
-
-		if (redirectionHosts?.length > 0) {
-			for (const host of redirectionHosts) {
-				await internalNginx.configure(redirectionModel, "redirection_host", host, { skipReload: true });
-			}
+		const redirectionHosts = await redirectionModel.query().where("enabled", 1).withGraphFetched("certificate");
+		for (const host of redirectionHosts) {
+			await internalNginx.configure(redirectionModel, "redirection_host", host, { skipReload: true });
 		}
 
-		const deadHosts = await deadModel
-			.query()
-			.where("is_deleted", 0)
-			.andWhere("enabled", 1)
-			.withGraphFetched("certificate");
-
-		if (deadHosts?.length > 0) {
-			for (const host of deadHosts) {
-				await internalNginx.configure(deadModel, "dead_host", host, { skipReload: true });
-			}
+		const deadHosts = await deadModel.query().where("enabled", 1).withGraphFetched("certificate");
+		for (const host of deadHosts) {
+			await internalNginx.configure(deadModel, "dead_host", host, { skipReload: true });
 		}
 
-		const streamHosts = await streamModel
-			.query()
-			.where("is_deleted", 0)
-			.andWhere("enabled", 1)
-			.withGraphFetched("certificate");
-
-		if (streamHosts?.length > 0) {
-			for (const host of streamHosts) {
-				await internalNginx.configure(streamModel, "stream", host, { skipReload: true });
-			}
+		const streamHosts = await streamModel.query().where("enabled", 1).withGraphFetched("certificate");
+		for (const host of streamHosts) {
+			await internalNginx.configure(streamModel, "stream", host, { skipReload: true });
 		}
 
-		await utils.writeHash();
+		await writeFile("/data/npmplus/env.sha512sum", process.env.ENV_SHA512SUM);
 		await internalNginx.reload();
 	}
 };
@@ -338,12 +290,13 @@ const setupAio = async () => {
 	}
 };
 
-const isSetup = async () => {
-	const row = await userModel.query().select("id").where("is_deleted", 0).first();
+export const isSetup = async () => {
+	const row = await userModel.query().select("id").first();
 	return row?.id > 0;
 };
 
-const setup = async () => {
+export { ensureSetupToken, removeSetupToken, verifySetupToken };
+export default async () => {
 	await setupDefaultUser();
 	await ensureSetupToken();
 	await setupDefaultSettings();
@@ -352,6 +305,3 @@ const setup = async () => {
 	await regenerateAllHosts();
 	await setupAio();
 };
-
-export { ensureSetupToken, isSetup, removeSetupToken, verifySetupToken };
-export default setup;

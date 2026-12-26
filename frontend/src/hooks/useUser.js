@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { createUser, getUser, updateUser } from "src/api/backend";
+import { useQuery } from "@tanstack/react-query";
+import { getUser } from "src/api/backend";
 
 const fetchUser = (id) => {
 	if (id === "new") {
@@ -22,7 +22,6 @@ const useUser = (id, scope) =>
 		queryKey: ["user", id, scope],
 		queryFn: () => fetchUser(id),
 		gcTime: 0,
-		staleTime: 60 * 1000, // 1 minute
 		retry: (failureCount, error) => {
 			const status = error?.status;
 			// Retrying permission/session errors or throttling cannot repair them.
@@ -31,9 +30,4 @@ const useUser = (id, scope) =>
 		},
 	});
 
-const useSetUser = () =>
-	useMutation({
-		mutationFn: (values) => (values.id ? updateUser(values) : createUser(values)),
-	});
-
-export { useSetUser, useUser };
+export { useUser };

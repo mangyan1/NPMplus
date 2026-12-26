@@ -21,8 +21,8 @@ const tables = [
 	["streams", streamsTableQuery],
 	["npmplusStreamUpstreams", upstreamsTableQuery("stream")],
 	["certificates", certificatesTableQuery],
-	["admin", usersTableQuery],
 	["admin", auditLogsTableQuery(0, 25, "")],
+	["admin", usersTableQuery],
 ];
 
 const PrefetchTable = ({ query }) => {

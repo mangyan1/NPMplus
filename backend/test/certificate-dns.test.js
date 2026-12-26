@@ -1,4 +1,6 @@
 // Characterization tests for the DNS-challenge certificate flow.
+// Upstream folded dns+webroot renewal into one renewCertbot that branches
+// on npmplus_dns_provider; the dns path assertions below pin that contract.
 // They pin the CURRENT behavior of internal/certificate.js and
 // lib/certbot.js exactly as shipped: if a future change alters the
 // certbot invocation, the plugin install, the credentials-file
@@ -7,6 +9,7 @@
 import "./helpers/environment.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { test as it } from "node:test";
 import dnsPlugins from "../certbot/dns-plugins.json" with { type: "json" };
 import internalCertificate from "../internal/certificate.js";
@@ -140,14 +143,34 @@ it("dns challenge request cleans up the credentials file when certbot fails", as
 	assert.equal(existsSync(credentialsPath), false, "credentials file leaked after a failed request");
 });
 
-it("dns challenge renewal revokes then renews under the same cert-name", async (t) => {
+const renewalFixtureDir = "/data/tls/certbot";
+it("dns challenge renewal revokes then renews under the same cert-name", {
+	// renewCertbot reads the real certbot archive before shelling out; those
+	// paths are POSIX-only in the image (same skip convention as the other
+	// /data-touching tests).
+	skip: process.platform === "win32" ? "certificate archive paths are POSIX-only (ENOENT on Windows)" : false,
+}, async (t) => {
+	// upstream renewCertbot realpaths the live cert and parses the ACME
+	// server from the renewal conf before invoking certbot - create the
+	// fixtures so the flow runs end-to-end against the mocked execFile.
+	await mkdir(`${renewalFixtureDir}/live/npm-202`, { recursive: true });
+	await mkdir(`${renewalFixtureDir}/renewal`, { recursive: true });
+	await writeFile(`${renewalFixtureDir}/live/npm-202/cert.pem`, "PEM-FIXTURE\n");
+	await writeFile(
+		`${renewalFixtureDir}/renewal/npm-202.conf`,
+		"server = https://acme-v02.api.letsencrypt.org/directory\n",
+	);
+	t.after(async () => {
+		await rm(`${renewalFixtureDir}/live/npm-202`, { recursive: true, force: true });
+		await rm(`${renewalFixtureDir}/renewal/npm-202.conf`, { force: true });
+	});
 	const calls = [];
 	t.mock.method(utils, "execFile", async (cmd, args) => {
 		calls.push([cmd, args]);
 		return { stdout: "ok" };
 	});
 
-	await internalCertificate.renewCertbotWithDnsChallenge(fakeCertificate({ id: 202 }));
+	await internalCertificate.renewCertbot(fakeCertificate({ id: 202 }));
 
 	const certbotCalls = calls.filter(([cmd]) => cmd === "certbot");
 	assert.equal(certbotCalls.length, 2, "expected revoke + renew");
@@ -172,7 +195,7 @@ it("an unknown dns provider fails fast without touching pip or certbot", async (
 		/Unknown DNS provider/u,
 	);
 	await assert.rejects(
-		internalCertificate.renewCertbotWithDnsChallenge(fakeCertificate({ npmplus_dns_provider: "no-such-provider" })),
+		internalCertificate.renewCertbot(fakeCertificate({ npmplus_dns_provider: "no-such-provider" })),
 		/Unknown DNS provider/u,
 	);
 	assert.deepEqual(calls, [], "no external command may run for an unknown provider");
