@@ -1414,7 +1414,14 @@ await expiredPage.addInitScript(
 );
 await expiredPage.route("**/api/**", (route) => api(route, { rejectSession: true }));
 await expiredPage.goto(`${baseUrl}/admin/settings`);
-await expiredPage.locator('input[name="password"]').waitFor();
+try {
+	await expiredPage.locator('input[name="password"]').waitFor();
+} catch (error) {
+	console.log(
+		`expiredPage stuck: url=${expiredPage.url()} auth=${await expiredPage.evaluate(() => localStorage.getItem("auth"))} probed=${await expiredPage.evaluate(() => sessionStorage.getItem("npmplus-tokens-probed"))} rejectedRefreshes=${rejectedRefreshes}`,
+	);
+	throw error;
+}
 check(
 	"HTML 401 clears the expired session and shows login",
 	(await expiredPage.evaluate(() => localStorage.getItem("auth"))) === null,

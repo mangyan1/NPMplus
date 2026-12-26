@@ -1015,3 +1015,10 @@ limiter exhaustion, not product regressions:
 Contract: transitive security bumps (Dependabot) go through
 `pnpm update <pkg>` (in-range, no overrides) — 1.22.0 for axios cleared
 advisory #45; releases younger than the seven-day quarantine stay out.
+
+- Pacing (round 3b): the /tokens and /users read limiters (60/min,
+  draft-8 headers) are keyed by runner IP across the whole serialized
+  suite; docker-security.mjs now probes `RateLimit-Remaining` before
+  each browser script and waits for >=25 headroom instead of letting
+  one script window bleed into the next logins/page loads. The ui-driver
+  expiredPage wait prints url/auth/probed/rejectedRefreshes on timeout.

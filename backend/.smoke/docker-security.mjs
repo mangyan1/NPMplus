@@ -51,6 +51,36 @@ const start = async (kind, env) => {
 	throw new Error(`${kind} container did not become healthy`);
 };
 const failures = [];
+const readHeadroom = async (base, pathname) => {
+	const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+	process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+	try {
+		const response = await fetch(`${base}${pathname}`);
+		const match = /remaining=(?<remaining>\d+)/u.exec(response.headers.get("ratelimit") ?? "");
+		return match?.groups ? Number(match.groups.remaining) : Number.POSITIVE_INFINITY;
+	} catch {
+		return 0;
+	} finally {
+		if (previous === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+		else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
+	}
+};
+// Both read limiters (GET /tokens and GET /users, 60/min each) are keyed by
+// the runner IP across the whole serialized script suite; one script's tail
+// can bleed into the next script's logins and page loads. Draft-8 headers
+// expose the remaining budget, so wait for headroom instead of sleeping a
+// guessed constant.
+const paceReadBudgets = async (base) => {
+	for (let attempt = 0; attempt < 24; attempt++) {
+		const [tokens, users] = await Promise.all([
+			readHeadroom(base, "/api/tokens"),
+			readHeadroom(base, "/api/users/me"),
+		]);
+		if (tokens >= 25 && users >= 25) return;
+		await delay(5000);
+	}
+	console.log("WARN rate-limit headroom did not clear within 2 minutes; continuing anyway");
+};
 const run = (script, base) => {
 	const result = spawnSync(process.execPath, [`backend/.smoke/${script}`], {
 		stdio: "inherit",
@@ -76,11 +106,17 @@ try {
 		"INITIAL_ADMIN_PASSWORD=rc5-smoke-password",
 	]);
 	run("security-regressions.mjs", api);
+	await paceReadBudgets(api);
 	run("modal-ui.mjs", api);
+	await paceReadBudgets(api);
 	run("pagination-ui.mjs", api);
+	await paceReadBudgets(api);
 	run("access-list-ui.mjs", api);
+	await paceReadBudgets(api);
 	run("ui-driver.mjs", api);
+	await paceReadBudgets(api);
 	run("session-recovery.mjs", api);
+	await paceReadBudgets(api);
 	run("session-restart.mjs", api);
 	const setup = await start("setup", ["INITIAL_SETUP_TOKEN=local-security-setup-token-20260919-only"]);
 	run("security-ui.mjs", setup);
