@@ -1,6 +1,7 @@
 import Alert from "react-bootstrap/Alert";
 import type { useCrowdsecMetrics } from "src/hooks";
 import { T } from "src/locale";
+import BotModeControl from "./BotModeControl";
 import { botExemptReasons, botFunnel, botPanelState, botRejectedShare } from "./botChallenge";
 import Metric from "./Metric";
 
@@ -81,6 +82,7 @@ const BotDetection = ({ metrics }: { metrics: ReturnType<typeof useCrowdsecMetri
 			<Alert variant="secondary" className="mt-3">
 				<T id="crowdsec.bots.cookies-disabled-hint" />
 			</Alert>
+			<BotModeControl />
 		</>
 	);
 };

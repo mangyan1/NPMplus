@@ -30,6 +30,7 @@ import HostControls from "./HostControls";
 import KpiDetailsModal from "./KpiDetailsModal";
 import { OverviewSkeleton, TableSkeleton } from "./LoadingSkeleton";
 import Metric from "./Metric";
+import SystemLogs from "./SystemLogs";
 import SystemMetrics from "./SystemMetrics";
 import type { DashboardTab, KpiKind } from "./shared";
 import {
@@ -607,6 +608,7 @@ const CrowdsecDashboard = () => {
 						<>
 							<EnforcementTelemetry windowHours={windowHours} mode="enforcement" />
 							<SystemMetrics metrics={metrics} />
+							<SystemLogs />
 						</>
 					)}
 				</div>

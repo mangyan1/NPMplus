@@ -950,3 +950,24 @@ author absorbed a large batch of fork PRs during this window, so most
 `$host$is_request_port$request_port` port-reflection and every other
 documented invariant verified green by `node tests/security-invariants.mjs`
 before the merge commit.
+
+## CrowdSec GUI polish: bot mode selector and lazy system logs (2026-12-26)
+
+Frontend for the bot-mode (#173) and log-tail (#174) backends, per the
+agreed v2 mockups (`docs/mockups/bot-challenge-mode-selector-v2.html`).
+
+- Mode panel derives every state (badge, help, pending, failure alert)
+  from the daemon's BOTSTAT answer only; a 503, `eligible=false`, or an
+  unrecognized mode renders a fail-closed explanation — the client never
+  asserts a mode it could not read.
+- System-logs panel fetches nothing until Load logs is pressed (one
+  bounded request per click, cached per source). `[REDACTED]` renders as
+  split text nodes, never as HTML, and the client filter only ever sees
+  masked lines.
+- Badges use Tabler `-lt` tokens like the rest of the dashboard;
+  react-bootstrap badge variants clash with the theme's palette.
+- `ui-driver.mjs` grew stateful bot-mode/log fixtures (time-based apply,
+  not poll-based — a poll-count apply completes between two paints and
+  the pending state becomes unobservable). The two driver failures on
+  `Anubis guidance` / `rejected session recovery` reproduce on the
+  pre-feature base locally and are local-env flakes, not regressions.

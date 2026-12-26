@@ -177,6 +177,24 @@ let anubisReportFailure = false;
 let attackerFailure = false;
 let countsTruncated = false;
 let telemetryState = "observed";
+// GUI polish fixtures: a stateful bot-mode daemon and a request-counting log tail
+let botModeCurrent = "balanced";
+let botModeTarget = null;
+let botModeAppliedAt = 0;
+const botModeInstalled = { balanced: true, strict: true, permissive: false };
+let logsRequests = 0;
+const logFixtures = {
+	agent: [
+		"2026-12-26T19:00:01Z crowdsec[1]: bouncer ban for token=[REDACTED] scenario=http-probing",
+		"2026-12-26T19:00:02Z crowdsec[1]: routine watchd update ok",
+		"2026-12-26T19:00:03Z crowdsec[1]: login rejected password=[REDACTED] user=admin ip=[REDACTED]",
+	],
+	lapi: ["2026-12-26T19:00:04Z crowdsec-lapi[1]: streaming decisions to bouncer key=[REDACTED]"],
+	bouncer: [],
+};
+const shot = async (name) => {
+	if (process.env.GUI_SHOT_DIR) await page.screenshot({ path: `${process.env.GUI_SHOT_DIR}/${name}.png` });
+};
 const check = (name, ok, detail = "") => {
 	if (!ok) failures++;
 	console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : ` -> ${detail}`}`);
@@ -548,6 +566,38 @@ const api = async (route) => {
 			? Array.from({ length: 6 }, (_, index) => ({ ...addressAlerts[0], id: 200 + index }))
 			: matched;
 		return respond({ items: items.slice(0, 5), limit: 5, truncated: items.length > 5 });
+	}
+	if (apiPath === "/crowdsec/bot-mode" && request.method() === "POST") {
+		const { mode } = request.postDataJSON();
+		const answer = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+		if (!["balanced", "strict", "permissive"].includes(mode))
+			return answer(400, { error: { message: "crowdsec.bot-mode.control-invalid" } });
+		if (!botModeInstalled[mode]) return answer(409, { error: { message: "crowdsec.bot-mode.control-unsupported" } });
+		botModeTarget = mode;
+		botModeAppliedAt = Date.now();
+		return answer(202, { accepted: true, state: "running" });
+	}
+	if (apiPath === "/crowdsec/bot-mode") {
+		// a real agent restart takes seconds; the fixture keeps reporting the
+		// old mode for 2.5s after acceptance so the pending state is observable
+		if (botModeTarget && Date.now() - botModeAppliedAt >= 2500) {
+			botModeCurrent = botModeTarget;
+			botModeTarget = null;
+		}
+		return respond({
+			available: true,
+			eligible: true,
+			mode: botModeCurrent,
+			installed: botModeInstalled,
+			state: botModeTarget ? "idle" : "running",
+			retry_after: 0,
+		});
+	}
+	if (apiPath === "/crowdsec/logs") {
+		logsRequests++;
+		const source = url.searchParams.get("source") || "agent";
+		const lines = logFixtures[source] ?? [];
+		return respond({ available: true, source, lines, truncated: false, count: lines.length });
 	}
 	console.log(`  [fixture default] ${request.method()} ${request.url()} (path=${apiPath})`);
 	return respond([]);
@@ -1400,6 +1450,77 @@ accountFailure = false;
 await page.getByRole("button", { name: "Retry", exact: true }).click();
 await page.locator('#navbar-menu a[href="/admin/settings"]').waitFor({ state: "attached" });
 check("retry restores admin navigation", (await page.locator('#navbar-menu a[href="/crowdsec"]').count()) === 1);
+
+// --- GUI polish: bot challenge mode selector (Bot protection tab) and the
+// lazy system-logs panel (System tab) ---
+await page.setViewportSize({ width: 1280, height: 1000 });
+await gotoDashboard(`${baseUrl}/crowdsec`);
+await page.getByRole("tab", { name: "Bot protection", exact: true }).click();
+await page.getByRole("heading", { name: "Bot challenge mode" }).waitFor();
+const modeBadge = page.locator(
+	"xpath=//h3[contains(., 'Bot challenge mode')]/following::span[contains(@class, 'badge')][1]",
+);
+check("bot mode panel shows the daemon-reported mode", (await modeBadge.textContent())?.trim() === "Balanced");
+check(
+	"bot mode help quotes the current posture",
+	(await page.getByText("Current mode: Balanced — rejects challenge scores of 75 or more.").count()) === 1,
+);
+await page.getByRole("button", { name: "Change mode" }).click();
+const modeModal = page.locator(".modal", { hasText: "Change bot challenge mode" });
+await modeModal.waitFor();
+// let the fade-in finish so screenshots show the settled dialog
+await page.waitForTimeout(400);
+check("mode modal marks the running mode as current", (await modeModal.getByText("current", { exact: true }).count()) === 1);
+check("uninstalled modes are offered disabled with a reason", !(await modeModal.getByLabel(/Permissive/u).isEnabled()));
+check("Apply is disabled before a different mode is picked", !(await modeModal.getByRole("button", { name: /^Apply/u }).isEnabled()));
+await shot("bot-mode-modal");
+await modeModal.getByLabel(/^Strict/u).check();
+// The fixture can confirm the change between two paints, so the pending line
+// is observed continuously rather than asserted at one arbitrary moment.
+await page.evaluate(() => {
+	window.__sawPending = false;
+	const interval = setInterval(() => {
+		if (document.body.innerText.includes("Applying Strict…")) window.__sawPending = true;
+	}, 50);
+	setTimeout(() => clearInterval(interval), 10000);
+});
+await modeModal.getByRole("button", { name: "Apply Strict" }).click();
+await modeModal.waitFor({ state: "hidden", timeout: 5000 });
+await page.waitForFunction(() => document.body.innerText.includes("rejects challenge scores of 45 or more"), null, {
+	timeout: 12000,
+});
+check("the pending line named the requested mode while applying", await page.evaluate(() => window.__sawPending === true));
+await shot("bot-mode-applying");
+check("the badge follows the daemon after apply", (await modeBadge.textContent())?.trim() === "Strict");
+await shot("bot-mode-applied");
+
+check("the dashboard never fetched system logs unasked", logsRequests === 0, `requests=${logsRequests}`);
+await page.getByRole("tab", { name: "System", exact: true }).click();
+await page.getByRole("heading", { name: "System logs" }).waitFor();
+check("system logs start unloaded", (await page.getByText("Nothing is fetched until you press Load logs").count()) === 1);
+await shot("system-logs-not-loaded");
+await page.getByRole("button", { name: "Load logs" }).click();
+await page.getByText("3 lines · masked").waitFor();
+check("one click is exactly one request", logsRequests === 1, `requests=${logsRequests}`);
+check("masked markers render as badges", (await page.locator("table .badge", { hasText: "[REDACTED]" }).count()) === 3);
+check("footer reports shown of total", (await page.getByText("3 of 3 masked lines shown").count()) === 1);
+await shot("system-logs-loaded");
+await page.getByPlaceholder("Filter masked lines").fill("ban");
+check("the filter narrows only masked lines", (await page.locator("table tbody tr").count()) === 1);
+check("footer counts follow the filter", (await page.getByText("1 of 3 masked lines shown").count()) === 1);
+await page.getByPlaceholder("Filter masked lines").fill("");
+await page.locator("select").last().selectOption("bouncer");
+check(
+	"switching source resets to not-loaded without fetching",
+	logsRequests === 1 && (await page.getByText("Nothing is fetched until you press Load logs").count()) === 1,
+);
+await page.getByRole("button", { name: "Load logs" }).click();
+await page.getByText("0 lines · masked").waitFor();
+check("an empty source still costs one request", logsRequests === 2, `requests=${logsRequests}`);
+await page.locator("select").last().selectOption("agent");
+check("loaded sources re-render from cache", logsRequests === 2 && (await page.getByText("3 of 3 masked lines shown").count()) === 1);
+await shot("system-logs-cached");
+
 const expiredPage = await browser.newPage({ ignoreHTTPSErrors: true });
 await expiredPage.addInitScript(
 	(expires) => {
