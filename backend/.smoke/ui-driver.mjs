@@ -312,7 +312,7 @@ const api = async (route, { rejectSession = false } = {}) => {
 		});
 
 	if (apiPath === "/" && request.method() === "GET")
-		return respond({ status: "OK", setup: true, password: !rejectSession, oidc: false });
+		return respond({ status: "OK", setup: true, password: rejectSession, oidc: false });
 	if (apiPath === "/tokens") {
 		if (rejectSession && request.method() === "GET") {
 			rejectedRefreshes++;

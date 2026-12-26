@@ -1022,3 +1022,12 @@ advisory #45; releases younger than the seven-day quarantine stay out.
   each browser script and waits for >=25 headroom instead of letting
   one script window bleed into the next logins/page loads. The ui-driver
   expiredPage wait prints url/auth/probed/rejectedRefreshes on timeout.
+
+- Round 3c: header-probe pacing replaced by a full 61s window cool-off
+  between scripts (the /users limiter emits draft-8 headers only on
+  authenticated responses, and an authenticated probe session would
+  itself pollute the drivers' session-count checks). The expiredPage
+  fixture keeps `password: true` during the rejection window —
+  LoginPage auto-redirects to /api/oidc whenever health reports
+  `password:false`, and /api/oidc is not mocked, so inverting that
+  value strands the tab on the JSON endpoint instead of the login form.
