@@ -623,6 +623,20 @@ it("access-list addresses still accept ip, cidr and hostname forms", async (t) =
 	assert.equal(created.status, 201, created.text);
 });
 
+it("the access-lists table query serves the frontend's proxy_hosts expand", async () => {
+	// Wire contract for the frontend table (useAccessLists -> InUseFormatter): a stale expand
+	// enum 400s the whole ACL page, which modal-ui only catches as a missing-button timeout.
+	const res = await api("GET", "/api/nginx/access-lists?expand=owner,items,clients,proxy_hosts", {
+		cookie: adminCookie,
+	});
+	assert.equal(res.status, 200, res.text);
+	assert.ok(Array.isArray(res.body));
+	assert.ok(res.body.length > 0);
+	for (const row of res.body) {
+		assert.ok(Array.isArray(row.proxy_hosts), `list ${row.id} lacks the proxy_hosts expand`);
+	}
+});
+
 it("a delegated manager cannot inject nginx syntax through the auth-request upstream", async (t) => {
 	t.mock.method(utils, "execFile", async () => ({ stdout: "ok" }));
 	const login = await injectorLogin();

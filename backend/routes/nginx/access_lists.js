@@ -11,7 +11,7 @@ const listSchema = {
 	properties: {
 		expand: {
 			$ref: "common#/properties/expand",
-			items: { enum: ["owner", "items", "clients"] },
+			items: { enum: ["owner", "items", "clients", "proxy_hosts"] },
 		},
 	},
 };
