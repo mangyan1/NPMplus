@@ -43,9 +43,24 @@ const start = async (kind, env) => {
 		if (!state.State.Running || state.State.Health?.Status === "unhealthy") break;
 		await delay(2000);
 	}
+	const logs = spawnSync("docker", ["logs", "--tail", "120", name], { encoding: "utf8" });
+	console.error(`--- ${kind} container logs (tail) ---\n${logs.stdout || ""}${logs.stderr || ""}`);
+	const [failed] = JSON.parse(docker("inspect", name));
+	const healthLog = failed.State.Health?.Log?.slice(-2) ?? [];
+	console.error(`--- health log ---\n${JSON.stringify(healthLog, null, 1)}`);
 	throw new Error(`${kind} container did not become healthy`);
 };
 const failures = [];
+// The read limiters (60/min for /tokens and /users) and the failed-login
+// budget (5/5min) are keyed by the runner IP and shared across the whole
+// serialized script suite, and the /users headers are only emitted for
+// authenticated probes — a probe session would itself pollute the drivers'
+// session-count checks. So instead of reading budget headers, let every
+// window lapse fully between scripts.
+const paceRateWindows = async () => {
+	console.log("cooling rate-limit windows (61s)...");
+	await delay(61000);
+};
 const run = (script, base) => {
 	const result = spawnSync(process.execPath, [`backend/.smoke/${script}`], {
 		stdio: "inherit",
@@ -71,11 +86,17 @@ try {
 		"INITIAL_ADMIN_PASSWORD=rc5-smoke-password",
 	]);
 	run("security-regressions.mjs", api);
+	await paceRateWindows();
 	run("modal-ui.mjs", api);
+	await paceRateWindows();
 	run("pagination-ui.mjs", api);
+	await paceRateWindows();
 	run("access-list-ui.mjs", api);
+	await paceRateWindows();
 	run("ui-driver.mjs", api);
+	await paceRateWindows();
 	run("session-recovery.mjs", api);
+	await paceRateWindows();
 	run("session-restart.mjs", api);
 	const setup = await start("setup", ["INITIAL_SETUP_TOKEN=local-security-setup-token-20260919-only"]);
 	run("security-ui.mjs", setup);

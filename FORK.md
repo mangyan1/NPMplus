@@ -971,3 +971,83 @@ agreed v2 mockups (`docs/mockups/bot-challenge-mode-selector-v2.html`).
   the pending state becomes unobservable). The two driver failures on
   `Anubis guidance` / `rejected session recovery` reproduce on the
   pre-feature base locally and are local-env flakes, not regressions.
+## 2026-12-26 sync repair (PR #176 CI)
+
+The 09625193 merge silently dropped four deliberate fork behaviors in
+setup.js; restored: `utils.writeHash()` (the fork's envs.sh never
+exports upstream's ENV_SHA512SUM — writing undefined crashed
+REGENERATE_ALL boots), the ENOENT guard around the certbot renewal
+readdir (fresh-install crash, same class as da161f39), INITIAL_ADMIN
+email lowercase/trim canonicalization (2924d9d2), and the utils import
+they depend on. `docker-security.mjs` now tails the container log and
+the health log before failing, so a future unhealthy-boot has evidence.
+
+## 2026-12-26 sync repair round 2 (security-browser regressions)
+
+The same merge silently dropped three frontend behaviors that the
+green ca619f91 baseline proves were working before 09625193:
+
+- **AuthContext** re-probed `GET /tokens` on every mount. The 401 path
+  in `base.js` clears the session and reloads the page; the reloaded
+  document re-probed, turning every rejected session into a reload →
+  re-probe loop that burns the /tokens rate limit. Fixed with a
+  sessionStorage marker (`npmplus-tokens-probed`): at most one
+  live-session probe per tab; a successful token update or an explicit
+  logout clears the marker so genuine re-authentication still works.
+- **ProxyHostModal** lost the fork's `host.auth-request-help` form
+  hint (Anubis browser-vs-API guidance) when upstream rewrote the
+  modal; restored verbatim. The translation key was still in
+  `translations/ui/en.json` — only the component reference vanished.
+- **EventDetailsModal** was replaced by upstream's data-passing
+  variant, which crashes ("Invalid time value") on this fork's
+  audit-log fetch chain; reverted wholesale to the fork's id-based
+  version (`useAuditLog(id)` + Loading) from the pre-merge tree.
+
+Lesson for future syncs: a merge that keeps upstream's rewrite of a
+component the fork had customized drops fork features with no
+conflict markers. Diff `.smoke`-asserted strings and modal internals
+against `HEAD^1` when browser legs go red after a sync.
+
+## 2026-12-26 sync repair round 3 (browser-leg rate-limit cascade)
+
+After the three restored behaviors, the remaining red browser legs were
+limiter exhaustion, not product regressions:
+
+- The ui-driver `sessionRejected` fixture was global to every page route
+  registration, so during the expired-session window the MAIN page could
+  also get mock 401s (`/tokens`, `/users/me`). The main page re-seeds
+  `localStorage.auth` through an unconditional `addInitScript`, so any
+  401 that reached it started a real reload loop (401 -> clear + reload
+  -> re-seed -> mount probe -> 401 ...). The loop only arms when the
+  driver runtime crosses the five-minute refresh interval — CI got slow
+  enough to cross it, the green baseline had not. The fixture is now
+  scoped per page (`api(route, { rejectSession: true })` only on
+  expiredPage), which matches what the check actually tests.
+- `AuthContext` now honours the once-per-tab `npmplus-tokens-probed`
+  marker on the authenticated branch as well: an expiry that outlives
+  the cookie used to re-probe on every mount, so each reload added
+  fresh `/tokens` traffic. One probe per tab; `handleTokenUpdate` and
+  logout clear the marker.
+- modal-ui/pagination-ui/access-list-ui/ui-driver now log the endpoint
+  of every 429 response (`[429] /api/...`) — limiter exhaustion used to
+  arrive as anonymous console noise and was undiagnosable from CI logs.
+
+Contract: transitive security bumps (Dependabot) go through
+`pnpm update <pkg>` (in-range, no overrides) — 1.22.0 for axios cleared
+advisory #45; releases younger than the seven-day quarantine stay out.
+
+- Pacing (round 3b): the /tokens and /users read limiters (60/min,
+  draft-8 headers) are keyed by runner IP across the whole serialized
+  suite; docker-security.mjs now probes `RateLimit-Remaining` before
+  each browser script and waits for >=25 headroom instead of letting
+  one script window bleed into the next logins/page loads. The ui-driver
+  expiredPage wait prints url/auth/probed/rejectedRefreshes on timeout.
+
+- Round 3c: header-probe pacing replaced by a full 61s window cool-off
+  between scripts (the /users limiter emits draft-8 headers only on
+  authenticated responses, and an authenticated probe session would
+  itself pollute the drivers' session-count checks). The expiredPage
+  fixture keeps `password: true` during the rejection window —
+  LoginPage auto-redirects to /api/oidc whenever health reports
+  `password:false`, and /api/oidc is not mocked, so inverting that
+  value strands the tab on the JSON endpoint instead of the login form.

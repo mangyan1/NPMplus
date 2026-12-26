@@ -161,9 +161,7 @@ const proxyHosts = [
 
 let defaultSite = { id: "default-site", value: "congratulations", npmplus_html: "<p>Custom fixture</p>" };
 let accountFailure = false;
-let sessionRejected = false;
 let rejectedRefreshes = 0;
-let _rejectedProfiles = 0;
 let failures = 0;
 // the fixture's last three hours carry the sample counts the driver checks
 const activityCount = (index) => {
@@ -200,7 +198,7 @@ const check = (name, ok, detail = "") => {
 	console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : ` -> ${detail}`}`);
 };
 
-const api = async (route) => {
+const api = async (route, { rejectSession = false } = {}) => {
 	const request = route.request();
 	const url = new URL(request.url());
 	if (url.pathname.startsWith("/src/")) return route.continue();
@@ -332,18 +330,17 @@ const api = async (route) => {
 		});
 
 	if (apiPath === "/" && request.method() === "GET")
-		return respond({ status: "OK", setup: true, password: sessionRejected, oidc: false });
+		return respond({ status: "OK", setup: true, password: rejectSession, oidc: false });
 	if (apiPath === "/tokens") {
-		if (sessionRejected && request.method() === "GET") {
+		if (rejectSession && request.method() === "GET") {
 			rejectedRefreshes++;
 			return route.fulfill({ status: 401, contentType: "text/html", body: "<p>Session expired</p>" });
 		}
 		return respond({ expires: iso(86400 * 1000) });
 	}
-	if (apiPath === "/users/me" && (accountFailure || sessionRejected)) {
-		if (sessionRejected) _rejectedProfiles++;
+	if (apiPath === "/users/me" && (accountFailure || rejectSession)) {
 		return route.fulfill({
-			status: sessionRejected ? 401 : 503,
+			status: rejectSession ? 401 : 503,
 			contentType: "text/html",
 			body: "<p>Account unavailable</p>",
 		});
@@ -625,6 +622,11 @@ page.on("console", (message) => {
 page.on("pageerror", (error) => {
 	browserErrors.push(String(error));
 	console.log(`  [page error] ${String(error).slice(0, 160)}`);
+});
+// 429s arrive as anonymous console noise; log the endpoint so limiter
+// exhaustion names its route instead of guessing from timing.
+page.on("response", (response) => {
+	if (response.status() === 429) console.log(`  [429] ${new URL(response.url()).pathname}`);
 });
 await page.route("**/api/**", (route) => api(route));
 await page.addInitScript((expires) => localStorage.setItem("auth", expires), iso(86400 * 1000));
@@ -1531,10 +1533,16 @@ await expiredPage.addInitScript(
 	},
 	iso(86400 * 1000),
 );
-await expiredPage.route("**/api/**", (route) => api(route));
-sessionRejected = true;
+await expiredPage.route("**/api/**", (route) => api(route, { rejectSession: true }));
 await expiredPage.goto(`${baseUrl}/admin/settings`);
-await expiredPage.locator('input[name="password"]').waitFor();
+try {
+	await expiredPage.locator('input[name="password"]').waitFor();
+} catch (error) {
+	console.log(
+		`expiredPage stuck: url=${expiredPage.url()} auth=${await expiredPage.evaluate(() => localStorage.getItem("auth"))} probed=${await expiredPage.evaluate(() => sessionStorage.getItem("npmplus-tokens-probed"))} rejectedRefreshes=${rejectedRefreshes}`,
+	);
+	throw error;
+}
 check(
 	"HTML 401 clears the expired session and shows login",
 	(await expiredPage.evaluate(() => localStorage.getItem("auth"))) === null,
@@ -1542,7 +1550,6 @@ check(
 await new Promise((resolve) => setTimeout(resolve, 1000));
 check("rejected session recovery does not loop", rejectedRefreshes <= 2);
 await expiredPage.close();
-sessionRejected = false;
 check("changed dashboard and host flows have no browser errors", browserErrors.length === 0, browserErrors.join(" | "));
 console.log(failures === 0 ? "ALL UI SMOKE CHECKS PASSED" : `${failures} FAILURES`);
 await browser.close();

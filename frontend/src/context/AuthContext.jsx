@@ -4,6 +4,8 @@ import { useIntervalWhen } from "rooks";
 import { deleteToken, getToken, refreshToken, revokeSessions, verifyTotp } from "src/api/backend";
 import { getCookie } from "src/modules/Cookies";
 
+const TOKENS_PROBED = "npmplus-tokens-probed";
+
 const AuthContext = createContext(null);
 
 function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }) {
@@ -13,6 +15,7 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }) {
 
 	const handleTokenUpdate = (response) => {
 		localStorage.setItem("auth", response.expires);
+		sessionStorage.removeItem(TOKENS_PROBED);
 		setAuthenticated(true);
 		setTotpChallenge(false);
 	};
@@ -37,6 +40,7 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }) {
 	const logout = async () => {
 		await deleteToken();
 		localStorage.removeItem("auth");
+		sessionStorage.removeItem(TOKENS_PROBED);
 		setAuthenticated(false);
 		queryClient.clear();
 	};
@@ -44,6 +48,7 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }) {
 	const logoutEverywhere = async () => {
 		await revokeSessions("me");
 		localStorage.removeItem("auth");
+		sessionStorage.removeItem(TOKENS_PROBED);
 		setAuthenticated(false);
 		queryClient.clear();
 	};
@@ -53,7 +58,7 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }) {
 		handleTokenUpdate(response);
 	};
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the refresh must fire once per auth-state change, not on every render (theme/locale switches re-render and would burn the login rate limit)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the refresh must fire once per auth-state change, not on every render (theme/locale switches re-render would burn the login rate limit)
 	useEffect(() => {
 		if (!authenticated) {
 			if (totpChallenge) {
@@ -63,10 +68,27 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }) {
 			// false means the 401 path in processResponse just throws instead of
 			// clearing + reloading; a dead session must show the login form
 			// rather than burning the /tokens rate limit in a reload loop.
+			// A live-session probe must also happen at most once per tab: the
+			// 401 logout reloads the page, and re-probing after that reload
+			// turns every rejection into fresh /tokens traffic (rate-limit
+			// burn) on each reload the page may undergo. sessionStorage marks
+			// the probe for this tab; handleTokenUpdate/logout clear it.
+			if (sessionStorage.getItem(TOKENS_PROBED)) {
+				return;
+			}
+			sessionStorage.setItem(TOKENS_PROBED, "1");
 			refresh(false).catch(() => {});
 		} else {
 			// localStorage only records an expiry, not proof that a session cookie
-			// survived an update. Check now rather than waiting five minutes.
+			// survived an update. Check now rather than waiting five minutes —
+			// but honour the same once-per-tab marker: if the expiry stays (or is
+			// rewritten) while the cookie is dead, an ungated probe reloads into
+			// a fresh probe every time processResponse logs out, burning the
+			// /tokens rate limit forever.
+			if (sessionStorage.getItem(TOKENS_PROBED)) {
+				return;
+			}
+			sessionStorage.setItem(TOKENS_PROBED, "1");
 			refresh().catch(() => {});
 		}
 	}, [authenticated, totpChallenge]);
