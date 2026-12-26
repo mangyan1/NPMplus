@@ -987,3 +987,31 @@ Lesson for future syncs: a merge that keeps upstream's rewrite of a
 component the fork had customized drops fork features with no
 conflict markers. Diff `.smoke`-asserted strings and modal internals
 against `HEAD^1` when browser legs go red after a sync.
+
+## 2026-12-26 sync repair round 3 (browser-leg rate-limit cascade)
+
+After the three restored behaviors, the remaining red browser legs were
+limiter exhaustion, not product regressions:
+
+- The ui-driver `sessionRejected` fixture was global to every page route
+  registration, so during the expired-session window the MAIN page could
+  also get mock 401s (`/tokens`, `/users/me`). The main page re-seeds
+  `localStorage.auth` through an unconditional `addInitScript`, so any
+  401 that reached it started a real reload loop (401 -> clear + reload
+  -> re-seed -> mount probe -> 401 ...). The loop only arms when the
+  driver runtime crosses the five-minute refresh interval — CI got slow
+  enough to cross it, the green baseline had not. The fixture is now
+  scoped per page (`api(route, { rejectSession: true })` only on
+  expiredPage), which matches what the check actually tests.
+- `AuthContext` now honours the once-per-tab `npmplus-tokens-probed`
+  marker on the authenticated branch as well: an expiry that outlives
+  the cookie used to re-probe on every mount, so each reload added
+  fresh `/tokens` traffic. One probe per tab; `handleTokenUpdate` and
+  logout clear the marker.
+- modal-ui/pagination-ui/access-list-ui/ui-driver now log the endpoint
+  of every 429 response (`[429] /api/...`) — limiter exhaustion used to
+  arrive as anonymous console noise and was undiagnosable from CI logs.
+
+Contract: transitive security bumps (Dependabot) go through
+`pnpm update <pkg>` (in-range, no overrides) — 1.22.0 for axios cleared
+advisory #45; releases younger than the seven-day quarantine stay out.

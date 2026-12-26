@@ -80,7 +80,14 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }) {
 			refresh(false).catch(() => {});
 		} else {
 			// localStorage only records an expiry, not proof that a session cookie
-			// survived an update. Check now rather than waiting five minutes.
+			// survived an update. Check now rather than waiting five minutes —
+			// but honour the same once-per-tab marker: if the expiry stays (or is
+			// rewritten) while the cookie is dead, an ungated probe reloads into
+			// a fresh probe every time processResponse logs out, burning the
+			// /tokens rate limit forever.
+			if (sessionStorage.getItem(TOKENS_PROBED)) {
+				return;
+			}
 			sessionStorage.setItem(TOKENS_PROBED, "1");
 			refresh().catch(() => {});
 		}

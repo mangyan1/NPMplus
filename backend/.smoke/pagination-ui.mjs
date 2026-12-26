@@ -15,6 +15,9 @@ try {
 		if (message.type() === "error" && !/status of (?<status>400|401|403)/u.test(message.text()))
 			errors.push(message.text());
 	});
+	page.on("response", (response) => {
+		if (response.status() === 429) console.log(`  [429] ${new URL(response.url()).pathname}`);
+	});
 	await page.goto(`${base}/login`, { waitUntil: "load" });
 	await page.getByLabel(/email/iu).fill(process.env.SMOKE_ADMIN_EMAIL);
 	await page.getByLabel(/password/iu).fill(process.env.SMOKE_ADMIN_PASSWORD);
