@@ -42,7 +42,7 @@ const getSectionStream = (items) => {
 	);
 };
 
-export function CertificateInUseFormatter({ proxyHosts, redirectionHosts, deadHosts, streams, isDefault }) {
+export function InUseFormatter({ proxyHosts = [], redirectionHosts = [], deadHosts = [], streams = [], isDefault }) {
 	const totalCount = proxyHosts.length + redirectionHosts.length + deadHosts.length + streams.length;
 	if (totalCount === 0 && !isDefault) {
 		return <TrueFalseFormatter value={false} falseLabel="certificate.not-in-use" />;

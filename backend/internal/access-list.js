@@ -26,6 +26,26 @@ const validatePasswordBytes = (items) => {
 	}
 };
 
+const validateAccessList = (data, row) => {
+	if (data.items?.some((item) => item.password && bcrypt.truncates(item.password))) {
+		throw new errs.ValidationError("Access list passwords can not be longer than 72 bytes");
+	}
+	if (new Set(data.items?.map(({ username }) => username)).size !== (data.items?.length ?? 0)) {
+		throw new errs.ValidationError("Access list usernames need to be unique");
+	}
+
+	// FORK: upstream's "at least one user" and "exactly one all rule" checks are deliberately
+	// NOT adopted (product-behaviour change outside sync scope; fork fixtures accept lists
+	// without a trailing all rule - see backend/test/api.test.js).
+	const { npmplus_geo_mode, npmplus_geo_countries = [] } = { ...row, ...data };
+	const usesGeoblocking = npmplus_geo_mode === "allow" || npmplus_geo_countries.length > 0;
+	if (usesGeoblocking && process.env.GEOIP_COUNTRY !== "true") {
+		throw new errs.ValidationError(
+			"Geoblocking requires /data/geoip/GeoLite2-Country.mmdb, place it there and restart NPMplus",
+		);
+	}
+};
+
 const internalAccessList = {
 	/**
 	 * @param   {Access}  access
@@ -39,18 +59,7 @@ const internalAccessList = {
 				message_i18n: "error.access.password-required",
 			});
 		}
-		if (hasDuplicateUsernames(data.items)) {
-			throw new errs.ValidationError("Access list usernames need to be unique");
-		}
-		validatePasswordBytes(data.items);
-		if (
-			(data.npmplus_geo_mode === "allow" || data.npmplus_geo_countries?.length > 0) &&
-			process.env.GEOIP_COUNTRY !== "true"
-		) {
-			throw new errs.ValidationError(
-				"Geoblocking requires /data/geoip/GeoLite2-Country.mmdb, place it there and restart NPMplus",
-			);
-		}
+		validateAccessList(data);
 
 		// Hash outside the transaction so its window stays write-only.
 		const items = [];
@@ -135,23 +144,11 @@ const internalAccessList = {
 				],
 			});
 			const existingUsernames = new Set((row.items || []).map((item) => item.username));
-			validatePasswordBytes(data.items);
-			if (hasDuplicateUsernames(data.items)) {
-				throw new errs.ValidationError("Access list usernames need to be unique");
-			}
+			validateAccessList(data, row);
 			if ((data.items || []).some((item) => !item.password && !existingUsernames.has(item.username))) {
 				throw Object.assign(
 					new errs.ValidationError("A password is required for new or renamed access-list users"),
 					{ message_i18n: "error.access.password-required" },
-				);
-			}
-			if (
-				((data.npmplus_geo_mode ?? row.npmplus_geo_mode) === "allow" ||
-					(data.npmplus_geo_countries ?? row.npmplus_geo_countries ?? []).length > 0) &&
-				process.env.GEOIP_COUNTRY !== "true"
-			) {
-				throw new errs.ValidationError(
-					"Geoblocking requires /data/geoip/GeoLite2-Country.mmdb, place it there and restart NPMplus",
 				);
 			}
 			const patch = {};
@@ -427,7 +424,7 @@ const internalAccessList = {
 			})
 			.where("access_list.is_deleted", 0)
 			.groupBy("access_list.id")
-			.allowGraph("[owner,items,clients]")
+			.allowGraph("[owner,items,clients,proxy_hosts]")
 			.orderBy("access_list.name", "ASC");
 
 		if (access.visibility !== "all") {
@@ -441,8 +438,15 @@ const internalAccessList = {
 			});
 		}
 
-		if (typeof expand !== "undefined" && expand !== null) {
-			query.withGraphFetched(`[${expand.join(", ")}]`);
+		if (expand) {
+			query
+				.withGraphFetched(`[${expand.join(", ")}]`)
+				.modifyGraph("owner", (builder) => builder.select("id", "name", "avatar"))
+				.modifyGraph("proxy_hosts", (builder) =>
+					builder
+						.select("proxy_host.id", "proxy_host.domain_names")
+						.groupBy("proxy_host.id", "npmplus_proxy_host_access_list.access_list_id"),
+				);
 		}
 
 		return await query;

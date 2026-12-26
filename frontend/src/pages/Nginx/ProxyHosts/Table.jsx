@@ -101,7 +101,7 @@ export default function Table({
 				);
 			},
 		}),
-		columnHelper.accessor((row) => (row.forwardScheme === "empty" ? "empty" : forwardSummary(row, upstreams)), {
+		columnHelper.accessor((row) => forwardSummary(row, upstreams), {
 			id: "forwardHost",
 			header: intl.formatMessage({ id: "column.destination" }),
 			cell: (info) => {

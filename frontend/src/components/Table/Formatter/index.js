@@ -1,6 +1,5 @@
 export * from "./AccessListformatter";
 export * from "./CertificateFormatter";
-export * from "./CertificateInUseFormatter";
 export * from "./DateFormatter";
 export * from "./DestinationFormatter";
 export * from "./DomainsFormatter";
@@ -8,6 +7,7 @@ export * from "./EmailFormatter";
 export * from "./EventFormatter";
 export * from "./GravatarFormatter";
 export * from "./IdFormatter";
+export * from "./InUseFormatter";
 export * from "./RolesFormatter";
 export * from "./StatusFormatter";
 export * from "./TrueFalseFormatter";

@@ -7,6 +7,7 @@ const upstreamName = (host, upstreams) =>
 	host.replace(upstreamPattern, (match) => findUpstream(host, upstreams)?.name ?? match);
 
 const forwardSummary = ({ forwardScheme, forwardHost, forwardPort }, upstreams) => {
+	if (forwardScheme === "empty") return "empty";
 	if (!forwardHost) return "";
 	if (forwardScheme !== "path") {
 		const [host, ...path] = forwardHost.split("/");

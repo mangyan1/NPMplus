@@ -1,6 +1,8 @@
 import { showUpstreamModal } from "src/modals";
 import { findUpstream } from "src/modules/Forward";
 
+const nonLinkableHost = /^(?:cu_|up_|unix:)|\$/iu;
+
 export function DestinationFormatter({ type, value, scheme, host, upstreams }) {
 	if (["path", "empty"].includes(scheme)) return value;
 
@@ -17,7 +19,7 @@ export function DestinationFormatter({ type, value, scheme, host, upstreams }) {
 		);
 	}
 
-	if (["http", "https"].includes(scheme) && !host.startsWith("cu_") && !host.startsWith("up_")) {
+	if (["http", "https"].includes(scheme) && !nonLinkableHost.test(host)) {
 		return (
 			<a href={value} target="_blank" rel="noopener">
 				{value}
