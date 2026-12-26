@@ -961,3 +961,29 @@ readdir (fresh-install crash, same class as da161f39), INITIAL_ADMIN
 email lowercase/trim canonicalization (2924d9d2), and the utils import
 they depend on. `docker-security.mjs` now tails the container log and
 the health log before failing, so a future unhealthy-boot has evidence.
+
+## 2026-12-26 sync repair round 2 (security-browser regressions)
+
+The same merge silently dropped three frontend behaviors that the
+green ca619f91 baseline proves were working before 09625193:
+
+- **AuthContext** re-probed `GET /tokens` on every mount. The 401 path
+  in `base.js` clears the session and reloads the page; the reloaded
+  document re-probed, turning every rejected session into a reload →
+  re-probe loop that burns the /tokens rate limit. Fixed with a
+  sessionStorage marker (`npmplus-tokens-probed`): at most one
+  live-session probe per tab; a successful token update or an explicit
+  logout clears the marker so genuine re-authentication still works.
+- **ProxyHostModal** lost the fork's `host.auth-request-help` form
+  hint (Anubis browser-vs-API guidance) when upstream rewrote the
+  modal; restored verbatim. The translation key was still in
+  `translations/ui/en.json` — only the component reference vanished.
+- **EventDetailsModal** was replaced by upstream's data-passing
+  variant, which crashes ("Invalid time value") on this fork's
+  audit-log fetch chain; reverted wholesale to the fork's id-based
+  version (`useAuditLog(id)` + Loading) from the pre-merge tree.
+
+Lesson for future syncs: a merge that keeps upstream's rewrite of a
+component the fork had customized drops fork features with no
+conflict markers. Diff `.smoke`-asserted strings and modal internals
+against `HEAD^1` when browser legs go red after a sync.

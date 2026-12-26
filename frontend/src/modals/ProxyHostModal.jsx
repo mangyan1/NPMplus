@@ -612,6 +612,9 @@ const ProxyHostModal = ({ id, isClone, remove, close, formRef }) => {
 															>
 																<span className="col">
 																	<T id="host.auth-request" />
+																	<span className="form-hint">
+																		<T id="host.auth-request-help" />
+																	</span>
 																</span>
 																<span className="col-auto">
 																	<Field name="npmplusAuthRequest">
