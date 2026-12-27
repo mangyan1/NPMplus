@@ -1,0 +1,183 @@
+"""Watchdog recovery-ladder contract tests: probe, failure state machine, plumbing.
+
+Structural twin of tests/safe-update-recovery.py: fixture root, fake host tools,
+the watchdog chunk extracted verbatim from setup-npmplus.sh and run under bash.
+"""
+
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+INSTALLER = (Path(__file__).resolve().parents[1] / "setup-npmplus.sh").read_text()
+
+
+def watchdog_chunk():
+    match = re.search(r"^watchdog_log\(\).*?^run_watchdog\(\).*?^\}\n", INSTALLER, re.M | re.S)
+    if match is None:
+        raise AssertionError("watchdog section (watchdog_log..run_watchdog) not found in setup-npmplus.sh")
+    return match.group(0)
+
+
+# Every core probe decision the wrapper check() makes that applies to containers
+# (the host-firewall-bouncer block is deliberately NOT ladder-relevant).
+SHARED_PROBE_CORE = [
+    'config --services',
+    '{{.State.Status}}',
+    "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
+    '[[ "$state" == "running" ]]',
+    '[[ "$health" == "none" || "$health" == "healthy" ]]',
+    'exec 3<>/dev/tcp/127.0.0.1/443',
+    '"status"[[:space:]]*:[[:space:]]*"OK"',
+    'exec 3<>/dev/tcp/127.0.0.1/7422',
+    'cscli lapi status',
+]
+
+
+class WatchdogHarness(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="npmplus-watchdog-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        for path in ["opt/npmplus/crowdsec", "var/lib", "var/log", "run/lock", "bin", "etc/npmplus"]:
+            (self.root / path).mkdir(parents=True, exist_ok=True)
+        self.compose = self.root / "opt/npmplus/compose.yaml"
+        self.state_dir = self.root / "var/lib/npmplus-watchdog"
+        self.log = self.root / "var/log/npmplus-watchdog.log"
+        self.write_tool("timeout", """#!/bin/bash
+if [[ ${1:-} == 3 && ${2:-} == bash ]]; then [[ ! -e "$FIXTURE_ROOT/unhealthy" ]] && exit 0 || exit 1; fi
+exec /usr/bin/timeout "$@"
+""")
+        self.write_tool("curl", """#!/bin/sh
+[[ -e "$FIXTURE_ROOT/unhealthy" ]] && exit 1
+printf '{"status":"OK"}\\n'
+""")
+        self.write_tool("docker", """#!/bin/bash
+set -eu
+printf '%s\\n' "$*" >>"$FIXTURE_ROOT/docker.calls"
+if [[ $1 == compose ]]; then
+  case "$*" in
+    *'config --services'*) echo npmplus ;;
+    *'-q npmplus'*) echo fixture-cid ;;
+  esac
+elif [[ $1 == inspect ]]; then
+  case "$*" in
+    *State.Status*) [[ -e "$FIXTURE_ROOT/unhealthy" ]] && echo exited || echo running ;;
+    *State.Health*) [[ -e "$FIXTURE_ROOT/unhealthy" ]] && echo unhealthy || echo healthy ;;
+  esac
+fi
+""")
+
+    def write_tool(self, name, code):
+        path = self.root / "bin" / name
+        path.write_text(code)
+        path.chmod(0o755)
+
+    def prep(self, compose=True):
+        if compose:
+            self.compose.write_text("services:\n  npmplus:\n    image: x/npmplus:latest@sha256:" + "a" * 64 + "\n")
+        script = self.root / "watchdog.sh"
+        script.write_text(
+            "#!/bin/bash\nset -uo pipefail\n"
+            f'COMPOSE_FILE="{self.compose}"\nDATA_DIR="{self.root}/opt/npmplus"\n'
+            + watchdog_chunk() + "\nrun_watchdog\n"
+        )
+        return script
+
+    def run_watchdog(self, env_extra=None, compose=True):
+        script = self.prep(compose=compose)
+        env = {**os.environ, "PATH": str(self.root / "bin") + ":" + os.environ["PATH"],
+               "FIXTURE_ROOT": str(self.root),
+               "WATCHDOG_STATE_DIR": str(self.state_dir), "WATCHDOG_LOG": str(self.log),
+               "WATCHDOG_CONF": str(self.root / "etc/npmplus/absent.conf"),
+               "NPMPLUS_WATCHDOG": "on", "NPMPLUS_WATCHDOG_THRESHOLD": "3",
+               "NPMPLUS_AUTO_RESTORE": "off", "NPMPLUS_ALERT_URL": ""}
+        env.update(env_extra or {})
+        result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=30)
+        return result.returncode, result.stdout + result.stderr
+
+    def log_lines(self):
+        return self.log.read_text() if self.log.exists() else ""
+
+    def count(self):
+        path = self.state_dir / "fail-count"
+        return path.read_text().strip() if path.exists() else None
+
+
+class WatchdogStateMachineTests(WatchdogHarness):
+    def test_missing_compose_exits_quietly(self):
+        code, out = self.run_watchdog(compose=False)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.log_lines(), "")
+
+    def test_healthy_probe_resets_and_logs_only_transition(self):
+        (self.state_dir).mkdir(parents=True, exist_ok=True)
+        (self.state_dir / "fail-count").write_text("5\n")
+        code, out = self.run_watchdog()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.count(), "0")
+        lines = [l for l in self.log_lines().splitlines() if l.strip()]
+        self.assertEqual(len(lines), 1, self.log_lines())
+        self.assertIn("recovered", lines[0])
+
+    def test_failures_below_threshold_do_not_escalate(self):
+        (self.root / "unhealthy").touch()
+        for expected in ("1", "2"):
+            code, out = self.run_watchdog()
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.count(), expected)
+        self.assertNotIn("tier=", self.log_lines())
+        self.assertIn("probe 2/3", self.log_lines())
+
+    def test_threshold_reaches_escalation_stub(self):
+        (self.root / "unhealthy").touch()
+        for _ in range(3):
+            code, out = self.run_watchdog()
+            self.assertEqual(code, 0, out)
+        self.assertEqual(self.count(), "3")
+        self.assertIn("tier=0 action=observe result=pending", self.log_lines())
+
+    def test_corrupt_state_counts_as_zero(self):
+        (self.state_dir).mkdir(parents=True, exist_ok=True)
+        (self.state_dir / "fail-count").write_text("not-a-number\n")
+        (self.root / "unhealthy").touch()
+        code, out = self.run_watchdog()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.count(), "1")
+
+    def test_watchdog_off_is_a_no_op(self):
+        (self.root / "unhealthy").touch()
+        code, out = self.run_watchdog({"NPMPLUS_WATCHDOG": "off"})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.log_lines(), "")
+        self.assertIsNone(self.count())
+
+
+class WatchdogContractTests(unittest.TestCase):
+    def test_probe_matches_wrapper_check_golden_fragment(self):
+        probe = watchdog_chunk()
+        wrapper = re.search(r"write_root_file /usr/local/bin/npmplus-safe-update 700 <<'EOF'\n(.*?)\nEOF",
+                            INSTALLER, re.S).group(1)
+        check = re.search(r"^check\(\) \{.*?^\}\n", wrapper, re.M | re.S).group(0)
+        for line in SHARED_PROBE_CORE:
+            self.assertIn(line, check, f"golden core line missing from wrapper check(): {line}")
+            self.assertIn(line, probe, f"golden core line missing from watchdog probe: {line}")
+
+    def test_default_config_block_written(self):
+        self.assertIn("[[ -f /etc/npmplus/watchdog.conf ]] ||", INSTALLER)
+        self.assertIn("write_root_file /etc/npmplus/watchdog.conf 600", INSTALLER)
+        for key in ("NPMPLUS_WATCHDOG=on", "NPMPLUS_WATCHDOG_THRESHOLD=3",
+                    "NPMPLUS_AUTO_RESTORE=off", "NPMPLUS_ALERT_URL="):
+            self.assertIn(key, INSTALLER)
+
+    def test_cli_dispatch_shape(self):
+        self.assertIn("--watchdog)", INSTALLER)
+        self.assertIn("WATCHDOG_REQUESTED=1", INSTALLER)
+        self.assertRegex(INSTALLER, r'if \[\[ "\$\{WATCHDOG_REQUESTED:-\}" == 1 \]\]; then\n\trun_watchdog\n\texit \$\?\nfi')
+
+
+if __name__ == "__main__":
+    unittest.main()

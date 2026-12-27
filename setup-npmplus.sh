@@ -1929,6 +1929,11 @@ case "${1:-}" in
 		run_crowdsec_doctor
 		exit $?
 		;;
+	--watchdog)
+		shift
+		[[ $# -eq 0 ]] || { echo "--watchdog does not accept another option" >&2; exit 2; }
+		WATCHDOG_REQUESTED=1
+		;;
 	--boot-trace)
 		shift
 		[[ $# -le 1 ]] || { echo "--boot-trace accepts at most one output file" >&2; exit 2; }
@@ -2319,6 +2324,95 @@ set_compose_service_image() { # set_compose_service_image <service> <image-ref>
 	chmod --reference="$COMPOSE_FILE" "$tmp"
 	mv "$tmp" "$COMPOSE_FILE"
 }
+
+# ---------------------------------------------------------------------------
+# Unattended recovery watchdog (--watchdog, every 5 min via cron). Closes the
+# gap where the safe-update wrapper pre-flight refuses to run against a stack
+# that is ALREADY down: nothing else could ever heal it. The watchdog probes
+# with the wrapper's own health semantics, counts consecutive failures, and
+# escalates a bounded ladder (Task 2/3 fill watchdog_escalate/watchdog_final).
+# Never mutate a stack it cannot diagnose: every probe and tier is logged.
+# ---------------------------------------------------------------------------
+WATCHDOG_STATE_DIR="${WATCHDOG_STATE_DIR:-/var/lib/npmplus-watchdog}"
+WATCHDOG_LOG="${WATCHDOG_LOG:-/var/log/npmplus-watchdog.log}"
+
+watchdog_log() {
+	local message
+	message="$(date '+%F %T') WATCHDOG $*"
+	printf '%s\n' "$message" >>"$WATCHDOG_LOG" || true
+}
+
+watchdog_probe() {
+	# container-facing mirror of the safe-update wrapper check(); the host
+	# firewall-bouncer block is deliberately excluded from the ladder trigger
+	local svc cid state health services
+	services=$(timeout --kill-after=5s 20s docker compose -f "$COMPOSE_FILE" config --services) || return 1
+	[[ -n "$services" ]] || return 1
+	while read -r svc; do
+		cid=$(timeout --kill-after=5s 20s docker compose -f "$COMPOSE_FILE" ps -a -q "$svc" 2>/dev/null) || return 1
+		[[ -n "$cid" ]] || return 1
+		state=$(timeout --kill-after=5s 20s docker inspect --format '{{.State.Status}}' "$cid") || return 1
+		[[ "$state" == "running" ]] || return 1
+		health=$(timeout --kill-after=5s 20s docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid") || return 1
+		[[ "$health" == "none" || "$health" == "healthy" ]] || return 1
+	done <<<"$services"
+	timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/443' || return 1
+	curl -fkSs --connect-timeout 5 --max-time 10 https://127.0.0.1:81/api | grep -qE '"status"[[:space:]]*:[[:space:]]*"OK"' || return 1
+	if grep -q '^APPSEC_URL=.' "$DATA_DIR/crowdsec/crowdsec.conf" 2>/dev/null; then
+		timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/7422' || return 1
+	fi
+	if grep -qx crowdsec <<<"$services"; then
+		timeout --kill-after=5s 30s docker exec crowdsec cscli lapi status >/dev/null 2>&1 || return 1
+	fi
+	return 0
+}
+
+watchdog_escalate() {
+	# Task 2 replaces this stub with tier 1 recreate and tier 2 channel re-pin
+	watchdog_log "tier=0 action=observe result=pending detail=threshold reached"
+}
+
+run_watchdog() {
+	# env overrides the config file on purpose: cron stays hands-off while an
+	# operator (or the cockpit) can aim a one-shot run with a prefixed env
+	local _w="${NPMPLUS_WATCHDOG-}" _t="${NPMPLUS_WATCHDOG_THRESHOLD-}" _a="${NPMPLUS_AUTO_RESTORE-}" _u="${NPMPLUS_ALERT_URL-}"
+	local conf="${WATCHDOG_CONF:-/etc/npmplus/watchdog.conf}"
+	if [[ -f "$conf" ]]; then
+		# shellcheck disable=SC1090
+		. "$conf"
+	fi
+	[[ -n "$_w" ]] && NPMPLUS_WATCHDOG="$_w"
+	[[ -n "$_t" ]] && NPMPLUS_WATCHDOG_THRESHOLD="$_t"
+	[[ -n "$_a" ]] && NPMPLUS_AUTO_RESTORE="$_a"
+	[[ -n "$_u" ]] && NPMPLUS_ALERT_URL="$_u"
+	: "${NPMPLUS_WATCHDOG:=on}" "${NPMPLUS_WATCHDOG_THRESHOLD:=3}" "${NPMPLUS_AUTO_RESTORE:=off}" "${NPMPLUS_ALERT_URL:=}"
+	[[ "$NPMPLUS_WATCHDOG" == "on" ]] || return 0
+	# an uninstalled or never-installed box has nothing to heal
+	[[ -f "$COMPOSE_FILE" ]] || return 0
+	mkdir -p "$WATCHDOG_STATE_DIR" || return 1
+	local fail_count
+	fail_count=$(cat "$WATCHDOG_STATE_DIR/fail-count" 2>/dev/null) || fail_count=""
+	[[ "$fail_count" =~ ^[0-9]+$ ]] || fail_count=0
+	if watchdog_probe; then
+		if (( fail_count > 0 )); then
+			watchdog_log "action=recovered result=ok detail=after $fail_count failed probe(s)"
+			printf '0\n' >"$WATCHDOG_STATE_DIR/fail-count"
+		fi
+		return 0
+	fi
+	fail_count=$((fail_count + 1))
+	printf '%s\n' "$fail_count" >"$WATCHDOG_STATE_DIR/fail-count"
+	watchdog_log "action=probe result=unhealthy detail=probe $fail_count/$NPMPLUS_WATCHDOG_THRESHOLD"
+	if (( fail_count >= NPMPLUS_WATCHDOG_THRESHOLD )); then
+		watchdog_escalate "$fail_count"
+	fi
+	return 0
+}
+
+if [[ "${WATCHDOG_REQUESTED:-}" == 1 ]]; then
+	run_watchdog
+	exit $?
+fi
 
 harden_auxiliary_service() { # harden_auxiliary_service <service> <crowdsec|anubis|caddy>
 	local service="$1" kind="$2" tmp
@@ -4528,6 +4622,15 @@ EOF
 printf '42 2 * * * root /usr/local/bin/npmplus-crowdsec-heal\n' >/etc/cron.d/npmplus-crowdsec-heal
 chmod 644 /etc/cron.d/npmplus-crowdsec-heal
 touch /var/log/npmplus-crowdsec-heal.log && chmod 640 /var/log/npmplus-crowdsec-heal.log
+
+# the unattended recovery watchdog reads these defaults; an existing file is
+# operator-owned and never overwritten (threshold/tiers live in the installer)
+[[ -f /etc/npmplus/watchdog.conf ]] || write_root_file /etc/npmplus/watchdog.conf 600 <<'EOF'
+NPMPLUS_WATCHDOG=on
+NPMPLUS_WATCHDOG_THRESHOLD=3
+NPMPLUS_AUTO_RESTORE=off
+NPMPLUS_ALERT_URL=
+EOF
 
 # honeypot -> crowdsec bridge: installed here (not just at fresh setup) so
 # improvements like a longer ban duration reach existing installs on --update
