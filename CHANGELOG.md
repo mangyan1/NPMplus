@@ -4,6 +4,33 @@ All notable changes to the NPMplus Security Fork are documented here. The fork u
 
 ## Unreleased
 
+## v2.17.1-mangyan1.rc.7 - 2026-12-27
+
+Supersedes rc.6: the unattended recovery ladder, the dashboard bot-mode selector and on-demand log view, the CrowdSec log-visibility durability campaign, two upstream reconciliations, and the module/dependency refresh.
+
+- Added: unattended recovery ladder in installer 1.85 — failure-state probe and `watchdog.conf` under `/etc/npmplus` (a35b5548), tier-1 container recreate and tier-2 update-channel re-pin with guards (6eec24f8), tier-3 last-good revert behind an opt-in gate plus tier-4 operator alerts, wired into the maintenance cron and doctor (77f2d7ad, 399e4f89). (NPMplus)
+- Added: dashboard bot-challenge scoring-mode selector driving the fixed-verb host socket — switching balanced/strict/permissive re-scores instead of rewriting lists (ef834dad, 6ae4f43b). (NPMplus)
+- Added: on-demand system-logs panel: log-tail endpoint that masks host-side secrets server-side with idempotent re-masking (4253a07b, 83cf00e2, 6ae4f43b). (NPMplus)
+- Fixed: dashboard CrowdSec panel showed `Last Heartbeat <nil>` forever — the backend now beats the LAPI heartbeat every 60 s (8bdc1398). (NPMplus)
+- Fixed: durable nginx-log visibility for the capability-dropped crowdsec agent (6cbda638, 5c723e6d): log-dir normalisation chowns `PUID:0` not only regroups (adc68974), broken tails surface loudly, service probes pipefail-safe (5080e2eb, 9cb00b04), durability contract pinned by test (2931922d). (NPMplus)
+- Fixed: access-list route validator accepts the `proxy_hosts` expand (d1db12a3); validator-integration orphan helpers removed (2a8185e1). (NPMplus)
+- Security: transitive axios bumped to 1.22.0, closing its open Dependabot advisories (3257d05f).
+- Changed: upstream reconciled twice (09625193 and the voidauth adopt ffbe5aae): UI query refactor (useQuery/useMutation migration, prefetching, lazy swagger, auth-dialog rework), geoblocking UI, sortable tables by owner, mobile sidescroll fix, acme renames, stricter access-list IP validation, host/stream creation guards (http-only hosts, stream binding), ACME-location redirect exemptions, voidauth http-only cookie fix, nginx-auth-ldap v1.4.1.
+- Changed: module updates — brotli and unbrotli 1.1.1, zstd-nginx-module 0.2.1, unzstd 1.1.1; routine dependency updates.
+- Changed: CI — retry wrappers on all raw.githubusercontent fetches with mime-db payload validation (3c6f3153, f65d50df); smoke suites cool off rate windows and run hermetic session fixtures (71441615, f5a2a9b7, 6d0a3b97).
+
+See the [release notes](.github/release-notes/v2.17.1-mangyan1.rc.7.md) for installation and validation guidance.
+
+## v2.17.1-mangyan1.rc.6 - 2026-12-26
+
+Supersedes rc.5: installer 1.79's full audit of the bot-challenge feature against the CrowdSec bot-detection cookbook. (Section written retroactively at the rc.7 cut; the shipped release body is authoritative.)
+
+- Fixed: merge keeps the operator's threshold-family choice — threshold bundles stack and the strictest wins per docs; balanced is defaulted only when none is present (690f91d0). (NPMplus)
+- Fixed: posture completed to all 11 docs-default exclusions by name; the critical gap was `exclude-crawler-files` — the http-context bouncer meant ACME http-01 renewals would have received the challenge page (690f91d0). (NPMplus)
+- Changed: secret-safe convergent upgrade marker v1→v2 (moved by sed only after a successful merge, so issued challenge cookies survive) plus a `configured()` sentinel that catches half-merged lists (690f91d0). (NPMplus)
+
+See the [release notes](.github/release-notes/v2.17.1-mangyan1.rc.6.md).
+
 ## v2.17.1-mangyan1.rc.5 - 2026-12-26
 
 Supersedes rc.3 and rc.4 with correct refusal reporting; the default bot-challenge posture is unchanged.
