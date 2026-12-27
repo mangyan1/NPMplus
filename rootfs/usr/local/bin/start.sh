@@ -398,20 +398,21 @@ fi
 
 # The crowdsec container tails this dir from the host bind mount. Its agent
 # runs as root but with ALL capabilities dropped, so DAC applies to it too.
-# Give the dir+files mode 0750/0640 owned by $PUID:0: root (and only root
-# among containers) reads them through the capability-free group bits, while
-# "other" keeps the same denial the strict 0700/0600 gave, and the setgid bit
-# keeps rotated and future files group-0. A chown back to group $PGID on the
-# next boot undoes a host-applied group-0 grant, which is why this dir must be
-# excluded from the blanket pass below and normalised here instead.
+# Normalise to $PUID:0 2750/640: the app writes as owner, the capability-free
+# agent reads through the group-0 bits, "other" stays exactly as locked out
+# as under the old 0700/0600, and the setgid bit keeps rotated and future
+# files group-0. The blanket chown below excludes /data/nginx/logs*, so this
+# block is the sole authority for this subtree - on a fresh volume the logs
+# are root-owned here (touched before the su-exec), and leaving them root-
+# owned would lock nginx out of its own error.log (observed in CI).
 find /data/nginx/logs \
      -type d \
-     -not \( -perm 750 -a -gid 0 \) \
-     -exec chgrp 0 {} \; -exec chmod 2750 {} \;
+     -not \( -perm 2750 -a -user "$PUID" -a -gid 0 \) \
+     -exec chown "$PUID:0" {} \; -exec chmod 2750 {} \;
 find /data/nginx/logs \
      -type f \
-     -not \( -perm 640 -a -gid 0 \) \
-     -exec chgrp 0 {} \; -exec chmod 640 {} \;
+     -not \( -perm 640 -a -user "$PUID" -a -gid 0 \) \
+     -exec chown "$PUID:0" {} \; -exec chmod 640 {} \;
 
 find /data/tls \
      /data/access \
