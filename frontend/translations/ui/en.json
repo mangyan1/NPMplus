@@ -327,7 +327,7 @@
 	"crowdsec.ban-target.placeholder": "1.2.3.4",
 	"crowdsec.ban-title": "Ban an address manually",
 	"crowdsec.bot-mode.control-busy": "Another mode change is already running on the host. Wait for it to finish.",
-	"crowdsec.bot-mode.control-cooldown": "Please wait before retrying. Bot challenge mode changes are rate limited on the host.",
+	"crowdsec.bot-mode.control-cooldown": "Please wait before retrying. Bot challenge mode changes are limited to one every five minutes.",
 	"crowdsec.bot-mode.control-invalid": "The requested mode is not supported.",
 	"crowdsec.bot-mode.control-unavailable": "Mode control is not available on this host's CrowdSec daemon. Run the setup script on the host to update it.",
 	"crowdsec.bot-mode.control-unsupported": "This host's CrowdSec setup does not support bot challenge mode changes.",

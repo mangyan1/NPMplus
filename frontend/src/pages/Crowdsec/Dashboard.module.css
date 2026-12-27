@@ -201,12 +201,16 @@ button.sectionLink {
 }
 
 .tabScroller {
-	overflow: visible;
+	/* Single-row tab strip: when the eight tabs exceed the card width the
+	scroller takes over (the class's original intent) instead of the grid
+	wrapping Hosts/System onto a second row under the header. */
+	overflow-x: auto;
 }
 
 .tabs {
 	display: grid;
-	grid-template-columns: repeat(6, max-content);
+	grid-auto-flow: column;
+	grid-auto-columns: max-content;
 	gap: 0.25rem;
 	min-width: 0;
 	margin: 0 !important;
