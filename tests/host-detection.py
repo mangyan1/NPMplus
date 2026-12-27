@@ -7,6 +7,7 @@ container, so outside it the pass must degrade to a warning, never a crash.
 """
 from pathlib import Path
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -18,6 +19,21 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "rootfs" / "usr" / "local" / "bin" / "npmplus-host-detection.mjs"
 RECENT = "26/Dec/2026:10:00:00 +0000"
 
+NODE = shutil.which("node")
+DOCKER_IMAGE = os.environ.get("NPMPLUS_TEST_NODE_IMAGE", "")
+
+
+def node_supports_sqlite():
+    if not NODE:
+        return False
+    out = subprocess.run([NODE, "--version"], capture_output=True, text=True).stdout
+    major = out.strip().lstrip("v").split(".")[0] or "0"
+    return major.isdigit() and int(major) >= 22
+
+
+def node_runtime_available():
+    return node_supports_sqlite() or (bool(DOCKER_IMAGE) and shutil.which("docker") is not None)
+
 
 def alog_line(host, ua, content_type, when=RECENT):
     return (f'[{when}] {host}:443 10.0.0.5 0.123 "GET /x HTTP/2.0" 200 456 '
@@ -28,6 +44,7 @@ BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 API_UA = "curl/8.5.0"
 
 
+@unittest.skipUnless(node_runtime_available(), "requires node >= 22 (node:sqlite) or NPMPLUS_TEST_NODE_IMAGE + docker")
 class HostDetectionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="npmplus-hostdetect-"))
@@ -66,9 +83,19 @@ class HostDetectionTests(unittest.TestCase):
             conn.close()
 
     def run_pass(self, *extra):
+        if node_supports_sqlite():
+            cmd = [NODE, str(SCRIPT), "--db", str(self.db), "--logs", str(self.logs)]
+        else:
+            # GitHub runners may ship a node older than 22; the npmplus image's
+            # node is current, so the scratch dir mounts in and paths translate.
+            cmd = ["docker", "run", "--rm",
+                   "-v", f"{self.tmp}:/t",
+                   "-v", f"{SCRIPT.parent}:/s:ro",
+                   "--entrypoint", "node", DOCKER_IMAGE, "/s/npmplus-host-detection.mjs",
+                   "--db", "/t/database.sqlite", "--logs", "/t/logs"]
         result = subprocess.run(
-            ["node", str(SCRIPT), "--db", str(self.db), "--logs", str(self.logs), *extra],
-            capture_output=True, text=True, timeout=120,
+            [*cmd, *extra],
+            capture_output=True, text=True, timeout=180,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
