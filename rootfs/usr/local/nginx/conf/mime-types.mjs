@@ -2,8 +2,25 @@
 
 import { writeFile } from "node:fs/promises";
 
-const response = await fetch("https://raw.githubusercontent.com/jshttp/mime-db/master/db.json");
-const db = await response.json();
+// raw.githubusercontent.com occasionally answers with an XML/HTML error page and a
+// 200 status; fetch is therefore retried and the payload validated as JSON before use.
+let db;
+const maxAttempts = 5;
+for (let attempt = 1; ; attempt++) {
+	const response = await fetch("https://raw.githubusercontent.com/jshttp/mime-db/master/db.json");
+	if (response.ok) {
+		const text = await response.text();
+		try {
+			db = JSON.parse(text);
+			break;
+		} catch {
+			if (attempt >= maxAttempts) throw new Error(`mime-db payload is not JSON after ${attempt} attempts`);
+		}
+	} else if (attempt >= maxAttempts) {
+		throw new Error(`mime-db fetch failed with HTTP ${response.status} after ${attempt} attempts`);
+	}
+	await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+}
 
 const preferred = new Map();
 for (const [type, data] of Object.entries(db)) {
