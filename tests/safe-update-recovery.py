@@ -386,7 +386,7 @@ fi
         self.assertNotEqual(code, 0, output)
         self.assertIn("watchdog revert refused", output)
         calls = (self.root / "docker.calls").read_text() if (self.root / "docker.calls").exists() else ""
-        self.assertNotIn(" down\\n", calls)
+        self.assertNotIn(" down\n", calls)
         self.assertEqual((self.data / "compose.yaml").read_text(), self.original)
 
     def test_watchdog_revert_branch_refuses_without_complete_marker(self):
@@ -394,7 +394,7 @@ fi
         self.assertNotEqual(code, 0, output)
         self.assertIn("watchdog revert refused", output)
         calls = (self.root / "docker.calls").read_text() if (self.root / "docker.calls").exists() else ""
-        self.assertNotIn(" down\\n", calls)
+        self.assertNotIn(" down\n", calls)
 
     def test_watchdog_revert_branch_restores_when_gates_pass(self):
         (self.backup / "complete").write_text("")
@@ -411,7 +411,7 @@ fi
         self.assertNotEqual(code, 0, output)
         self.assertIn("watchdog revert failed", output)
         calls = (self.root / "docker.calls").read_text()
-        self.assertEqual(calls.count(" down\\n"), 1, calls)
+        self.assertEqual(calls.count(" down\n"), 1, calls)
 
 
 if __name__ == "__main__":
