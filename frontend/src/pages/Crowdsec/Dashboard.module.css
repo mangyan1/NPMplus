@@ -703,6 +703,9 @@ button.metricCard:focus-visible {
 
 	.tabs {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+		/* The single-row scroller is desktop-only; the phone layout is the
+		   2-column x 4-row grid and needs row-major flow to fill it. */
+		grid-auto-flow: row;
 		gap: 0.375rem;
 		padding-bottom: 0.625rem;
 	}
