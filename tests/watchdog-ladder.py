@@ -320,6 +320,9 @@ class WatchdogContractTests(unittest.TestCase):
             self.assertIn(line, probe, f"golden core line missing from watchdog probe: {line}")
 
     def test_default_config_block_written(self):
+        # live-smoke regression: /etc/npmplus does not exist on existing boxes
+        # and write_root_file mktemps inside the target directory
+        self.assertIn("mkdir -p /etc/npmplus", INSTALLER)
         self.assertIn("[[ -f /etc/npmplus/watchdog.conf ]] ||", INSTALLER)
         self.assertIn("write_root_file /etc/npmplus/watchdog.conf 600", INSTALLER)
         for key in ("NPMPLUS_WATCHDOG=on", "NPMPLUS_WATCHDOG_THRESHOLD=3",

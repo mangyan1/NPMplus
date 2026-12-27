@@ -4814,6 +4814,7 @@ touch /var/log/npmplus-crowdsec-heal.log && chmod 640 /var/log/npmplus-crowdsec-
 
 # the unattended recovery watchdog reads these defaults; an existing file is
 # operator-owned and never overwritten (threshold/tiers live in the installer)
+mkdir -p /etc/npmplus
 [[ -f /etc/npmplus/watchdog.conf ]] || write_root_file /etc/npmplus/watchdog.conf 600 <<'EOF'
 NPMPLUS_WATCHDOG=on
 NPMPLUS_WATCHDOG_THRESHOLD=3
