@@ -11,7 +11,7 @@ set -euo pipefail
 
 # bump this on every meaningful change - the script compares it against the
 # copy on github at startup and tells the operator when theirs is stale
-SCRIPT_VERSION="1.81"
+SCRIPT_VERSION="1.82"
 
 DATA_DIR="/opt/npmplus"
 CROWDSEC_DIR="/opt/crowdsec"
@@ -118,25 +118,48 @@ write_root_file() { # write_root_file target mode < content
 	mv -f -- "$tmp" "$target"
 }
 
-# The crowdsec agent runs as root in its container but the auxiliary hardening
-# drops all capabilities, including DAC_OVERRIDE, so plain file modes decide
-# access. The app creates its log dir and files as the runtime user under
-# umask 077 (0700/0600), which locks the agent out of every log-based
-# detection. A default ACL grants uid 0 read access to current and future
-# files in the dir without widening the modes for anyone else.
+# The crowdsec agent tails $DATA_DIR/nginx/logs from a container with ALL
+# capabilities dropped (no DAC_OVERRIDE), while the non-root app creates the
+# dir under umask 077 (0700/0600). A bare POSIX ACL is not durable: any later
+# chmod by the file owner recomputes the ACL mask and silently zeroes the
+# granted access (observed on a live install). So use two independent
+# mechanisms:
+#   1) group-0 ownership + setgid: the container runs as uid 0/gid 0, and the
+#      app user cannot chgrp files away from a group it is not a member of,
+#      while the setgid bit keeps every future file group-0;
+#   2) the u:0:rx access ACL plus a default ACL for future files, for the case
+#      where another tool trims the group bits again.
+# Either mechanism alone suffices; losing both needs deliberate action.
 grant_crowdsec_log_access() {
 	local logs_dir="$DATA_DIR/nginx/logs"
 	mkdir -p "$logs_dir"
 	if ! command -v setfacl >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
 		DEBIAN_FRONTEND=noninteractive apt-get install -y -qq acl >/dev/null 2>&1 || true
 	fi
+	chgrp -R 0 "$logs_dir" 2>/dev/null || true
+	chmod -R g+rX,go-w "$logs_dir" 2>/dev/null || true
+	find "$logs_dir" -type d -exec chmod g+s {} + 2>/dev/null || true
 	if command -v setfacl >/dev/null 2>&1; then
 		setfacl -R -m u:0:rx "$logs_dir" 2>/dev/null || true
 		setfacl -d -m u:0:rx "$logs_dir" 2>/dev/null || true
 	else
-		echo "note: setfacl unavailable - crowdsec cannot tail $logs_dir until POSIX ACL support is installed (package: acl)" >&2
+		echo "note: setfacl unavailable - relying on group-0 access only; install the acl package for the belt-and-braces ACL" >&2
 	fi
 }
+
+crowdsec_in_compose() {
+	docker compose -f "$COMPOSE_FILE" config --services 2>/dev/null | grep -qx crowdsec
+}
+
+# Healthcheck run INSIDE the crowdsec container (the container-side mount is
+# always /opt/npmplus/nginx/logs). LAPI up AND the tailed logs actually
+# readable: an agent that cannot read them must go red, never rot silently.
+# Deliberately NO globbing or [ -r ] probes: for the container's uid 0 a
+# directory can report readable/searchable while open() is still denied
+# (observed live), so enumeration-based checks pass while the agent is blind;
+# start.sh and nginx guarantee both files exist once the app booted, and the
+# healthcheck's 120s start_period covers that boot race.
+CROWDSEC_LOG_TEST='cscli lapi status >/dev/null 2>&1 && head -c1 /opt/npmplus/nginx/logs/access.log >/dev/null 2>&1 && head -c1 /opt/npmplus/nginx/logs/error.log >/dev/null 2>&1'
 
 remove_crs_control() {
 	systemctl disable --now npmplus-crs-control.socket npmplus-crs-control.service >/dev/null 2>&1 || true
@@ -883,6 +906,20 @@ run_crowdsec_doctor() (
 		doctor_ok "no native crowdsec, docker owns the port"
 	fi
 
+	doctor_header "2c. can the crowdsec agent read the nginx logs"
+	if ! crowdsec_in_compose; then
+		doctor_note "skipped: no crowdsec service in this install"
+	elif [[ "$(docker inspect -f '{{.State.Running}}' crowdsec 2>/dev/null || true)" != "true" ]]; then
+		doctor_note "skipped: crowdsec container is not running"
+	elif docker exec crowdsec sh -c 'head -c1 /opt/npmplus/nginx/logs/access.log >/dev/null 2>&1 && head -c1 /opt/npmplus/nginx/logs/error.log >/dev/null 2>&1'; then
+		doctor_ok "every mounted nginx log is readable by the agent"
+	else
+		doctor_bad "the agent cannot tail the nginx logs - file-based detection is blind"
+		doctor_note "cause: the log dir and files are owner-only and the container has no DAC_OVERRIDE"
+		doctor_note "repair: rerun the current setup script with --update (v1.82 applies group-0 + ACLs and heals this)"
+		fail=1
+	fi
+
 	doctor_header "3. bouncer key file ($key)"
 	if [[ ! -s "$key" ]]; then
 		doctor_bad "missing or empty"
@@ -1627,7 +1664,9 @@ PYTHON
 		cp -a "$extract/opt/npmplus/$item" "$DATA_DIR/$item"
 	done
 	# the restored nginx log mount must exist and stay readable by the crowdsec agent
-	grant_crowdsec_log_access
+	if crowdsec_in_compose; then
+		grant_crowdsec_log_access
+	fi
 
 	# crowdsec state: only when the backup carries it and this install runs it
 	if [[ "$has_crowdsec" == 1 && -d "$extract/opt/crowdsec" ]]; then
@@ -2304,7 +2343,7 @@ harden_auxiliary_service() { # harden_auxiliary_service <service> <crowdsec|anub
 		return 0
 	fi
 	tmp=$(mktemp "${COMPOSE_FILE}.XXXXXX")
-	if ! awk -v service="$service" -v kind="$kind" '
+	if ! awk -v service="$service" -v kind="$kind" -v logtest="$CROWDSEC_LOG_TEST" '
 		$0 == "  " service ":" { in_service=1 }
 		in_service && $0 ~ /^  [^ ]/ && $0 != "  " service ":" { in_service=0 }
 		{ print }
@@ -2324,7 +2363,7 @@ harden_auxiliary_service() { # harden_auxiliary_service <service> <crowdsec|anub
 			else if (kind == "anubis") print "      - /tmp:rw,noexec,nosuid,nodev,size=32m"
 			else print "      - /tmp:rw,noexec,nosuid,nodev,size=16m"
 			print "    healthcheck:"
-			if (kind == "crowdsec") print "      test: [\"CMD\", \"cscli\", \"lapi\", \"status\"]"
+			if (kind == "crowdsec") print "      test: [\"CMD-SHELL\", \"" logtest "\"]"
 			else if (kind == "anubis") print "      test: [\"CMD\", \"/ko-app/anubis\", \"-healthcheck\"]"
 			else print "      test: [\"CMD\", \"nc\", \"-z\", \"127.0.0.1\", \"80\"]"
 			print "      interval: 30s"
@@ -4186,7 +4225,19 @@ fi
 
 
 sleep 30
-check || { log "health check not ready; retrying in 60 seconds"; sleep 60; check; }
+# a container that is still "starting" is not a failure: with a 120s
+# start_period and 30s probes the first trustworthy verdict can arrive at
+# ~150s. Poll patiently before condemning the update, and only then revert.
+health_ready=false
+for health_attempt in $(seq 1 10); do
+	if check; then
+		health_ready=true
+		break
+	fi
+	log "health check not ready (attempt $health_attempt/10); retrying in 30 seconds"
+	sleep 30
+done
+[[ "$health_ready" == "true" ]]
 update_complete=true
 log "update healthy - last good snapshot kept in $BACKUP"
 EOF
@@ -4932,6 +4983,21 @@ if [[ "${1:-}" == "--update" ]]; then
 		fi
 	fi
 	docker compose -f "$COMPOSE_FILE" pull
+	# Self-heal log visibility for existing installs: the nginx log dir can
+	# predate the non-root hardening or have had its ACL mask zeroed by a
+	# later owner chmod (both observed). Grant access (group-0 + ACLs) and
+	# upgrade the crowdsec healthcheck line from LAPI-only to one that also
+	# fails on unreadable logs; both idempotent. The up -d below recreates
+	# the agent, so the new probe goes live with this same update.
+	if crowdsec_in_compose; then
+		grant_crowdsec_log_access
+		NEWHC="      test: [\"CMD-SHELL\", \"$CROWDSEC_LOG_TEST\"]"
+		if grep -Eq 'test: \[\\?"CMD", \\?"cscli", \\?"lapi", \\?"status"' "$COMPOSE_FILE"; then
+			say "upgrading the crowdsec healthcheck to also detect unreadable nginx logs"
+			awk -v new="$NEWHC" '$0 ~ /test: \[.*cscli.*lapi.*status/ { print new; next } { print }' \
+				"$COMPOSE_FILE" >"$COMPOSE_FILE.tmp-hc.$$" && mv "$COMPOSE_FILE.tmp-hc.$$" "$COMPOSE_FILE"
+		fi
+	fi
 	# Docker can briefly retain a published port while replacing its old
 	# container (most often Caddy on port 80). Give that release race one
 	# bounded retry; a real port conflict still fails and triggers rollback.
@@ -5168,7 +5234,7 @@ if [[ "$USE_CROWDSEC" == "y" ]]; then
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     healthcheck:
-      test: ["CMD", "cscli", "lapi", "status"]
+      test: ["CMD-SHELL", "$CROWDSEC_LOG_TEST"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -5324,7 +5390,9 @@ $ADMIN_SECRET_TOPLEVEL
 EOF
 
 chmod 600 "$COMPOSE_FILE"
-grant_crowdsec_log_access
+if [[ "$USE_CROWDSEC" == "y" ]]; then
+	grant_crowdsec_log_access
+fi
 
 if [[ "$USE_ANUBIS" == "y" ]]; then
 	say "fetching anubis bot policy $ANUBIS_VERSION (status codes adjusted for auth_request)"

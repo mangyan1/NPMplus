@@ -396,10 +396,26 @@ if [ "$LOGROTATE" = "true" ]; then
     find /data/nginx/logs -name "*.log.[0-9]*" ! -name "*.gz" -exec gzip {} +
 fi
 
+# The crowdsec container tails this dir from the host bind mount. Its agent
+# runs as root but with ALL capabilities dropped, so DAC applies to it too.
+# Give the dir+files mode 0750/0640 owned by $PUID:0: root (and only root
+# among containers) reads them through the capability-free group bits, while
+# "other" keeps the same denial the strict 0700/0600 gave, and the setgid bit
+# keeps rotated and future files group-0. A chown back to group $PGID on the
+# next boot undoes a host-applied group-0 grant, which is why this dir must be
+# excluded from the blanket pass below and normalised here instead.
+find /data/nginx/logs \
+     -type d \
+     -not \( -perm 750 -a -gid 0 \) \
+     -exec chgrp 0 {} \; -exec chmod 2750 {} \;
+find /data/nginx/logs \
+     -type f \
+     -not \( -perm 640 -a -gid 0 \) \
+     -exec chgrp 0 {} \; -exec chmod 640 {} \;
+
 find /data/tls \
      /data/access \
      /data/npmplus \
-     /data/nginx/logs \
      -type d \
      -not -perm 700 \
      -exec chmod 700 {} \;
@@ -407,7 +423,6 @@ find /data/tls \
 find /data/tls \
      /data/access \
      /data/npmplus \
-     /data/nginx/logs \
      -type f \
      -not -perm 600 \
      -exec chmod 600 {} \;
@@ -436,6 +451,7 @@ if [ "$PUID" != "0" ]; then
          /data \
          /run \
          /tmp \
+         -not -path '/data/nginx/logs*' \
          -not \( -uid "$PUID" -and -gid "$PGID" \) \
          -print0 \
          | xargs -r0 -P "$(($(nproc)*4))" -n 100 chown -h "$PUID:$PGID"
