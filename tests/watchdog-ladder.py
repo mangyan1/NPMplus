@@ -81,9 +81,23 @@ if [[ ${1:-} == 3 && ${2:-} == bash ]]; then [[ ! -e "$FIXTURE_ROOT/unhealthy" ]
 exec /usr/bin/timeout "$@"
 """)
         self.write_tool("curl", """#!/bin/sh
+case "$*" in *--data-raw*) printf '%s\\n' "$*" >>"$FIXTURE_ROOT/alert.calls"; exit 0 ;; esac
 [[ -e "$FIXTURE_ROOT/unhealthy" ]] && exit 1
 printf '{"status":"OK"}\\n'
 """)
+        self.write_tool("logger", """#!/bin/bash
+printf '%s\\n' "$*" >>"$FIXTURE_ROOT/logger.calls"
+""")
+        self.write_tool("watchdog-wrapper", """#!/bin/bash
+printf 'revert=%s\\n' "${NPMPLUS_WATCHDOG_REVERT:-unset}" >>"$FIXTURE_ROOT/wrapper.calls"
+exit "$WRAPPER_RC"
+""")
+        self.last_good = self.root / "var/backups/npmplus-last-good"
+        (self.root / "var/backups").mkdir(exist_ok=True)
+        (self.last_good).mkdir(exist_ok=True)
+        self.wrapper_rc = "0"
+        self.auto_restore = "off"
+        self.alert_url = ""
         self.write_tool("docker", FAKE_DOCKER)
 
     def write_tool(self, name, code):
@@ -115,7 +129,9 @@ printf '{"status":"OK"}\\n'
                "WATCHDOG_LOCK": str(self.root / "run/lock/npmplus-maintenance.lock"),
                "UPTIME_SECONDS": "99999", "FIXTURE_CASE": self.case,
                "NPMPLUS_WATCHDOG": "on", "NPMPLUS_WATCHDOG_THRESHOLD": "3",
-               "NPMPLUS_AUTO_RESTORE": "off", "NPMPLUS_ALERT_URL": ""}
+               "NPMPLUS_AUTO_RESTORE": self.auto_restore, "NPMPLUS_ALERT_URL": self.alert_url,
+               "WATCHDOG_LAST_GOOD": str(self.last_good), "WATCHDOG_WRAPPER": str(self.root / "bin/watchdog-wrapper"),
+               "WRAPPER_RC": self.wrapper_rc}
         env.update(env_extra or {})
         result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=30)
         return result.returncode, result.stdout + result.stderr
@@ -243,6 +259,56 @@ class WatchdogTierTests(WatchdogHarness):
         self.assertNotIn("up -d", self.docker_calls())
 
 
+class WatchdogFinalTierTests(WatchdogHarness):
+    def test_tier3_gated_and_alert_raised_when_auto_restore_off(self):
+        self.case = "never-heals"
+        self.alert_url = "http://127.0.0.1:9/"
+        (self.root / "unhealthy").touch()
+        for _ in range(3):
+            code, out = self.run_watchdog()
+            self.assertEqual(code, 0, out)
+        log = self.log_lines()
+        self.assertIn("tier=3 action=last-good-restore result=gated", log)
+        self.assertIn("tier=4 action=alert result=raised", log)
+        self.assertFalse((self.root / "wrapper.calls").exists())
+        logger_calls = (self.root / "logger.calls").read_text()
+        self.assertIn("daemon.err", logger_calls)
+        self.assertIn("ladder exhausted", logger_calls)
+        alerts = (self.root / "alert.calls").read_text().splitlines()
+        self.assertEqual(len(alerts), 1, alerts)
+        self.assertIn("--data-raw", alerts[0])
+        self.assertIn("--max-time 10", alerts[0])
+
+    def test_tier3_wrapper_revert_when_gates_open(self):
+        self.case = "never-heals"
+        self.auto_restore = "on"
+        self.wrapper_rc = "0"
+        (self.last_good / "complete").write_text("")
+        (self.root / "unhealthy").touch()
+        for _ in range(3):
+            code, out = self.run_watchdog()
+            self.assertEqual(code, 0, out)
+        log = self.log_lines()
+        self.assertIn("tier=3 action=last-good-restore result=recovered", log)
+        self.assertNotIn("tier=4", log)
+        self.assertEqual((self.root / "wrapper.calls").read_text().strip(), "revert=1")
+        self.assertEqual(self.count(), "0")
+
+    def test_tier3_wrapper_failure_falls_through_to_alert(self):
+        self.case = "never-heals"
+        self.auto_restore = "on"
+        self.wrapper_rc = "1"
+        (self.last_good / "complete").write_text("")
+        (self.root / "unhealthy").touch()
+        for _ in range(3):
+            code, out = self.run_watchdog()
+            self.assertEqual(code, 0, out)
+        log = self.log_lines()
+        self.assertIn("tier=3 action=last-good-restore result=failed", log)
+        self.assertIn("tier=4 action=alert result=raised", log)
+        self.assertEqual(self.count(), "3")
+
+
 class WatchdogContractTests(unittest.TestCase):
     def test_probe_matches_wrapper_check_golden_fragment(self):
         probe = watchdog_chunk()
@@ -264,6 +330,21 @@ class WatchdogContractTests(unittest.TestCase):
         self.assertIn("--watchdog)", INSTALLER)
         self.assertIn("WATCHDOG_REQUESTED=1", INSTALLER)
         self.assertRegex(INSTALLER, r'if \[\[ "\$\{WATCHDOG_REQUESTED:-\}" == 1 \]\]; then\n\trun_watchdog\n\texit \$\?\nfi')
+
+
+    def test_watchdog_cron_helper_installed(self):
+        self.assertIn("write_root_file /usr/local/bin/npmplus-watchdog 755", INSTALLER)
+        self.assertIn("--watchdog >>/var/log/npmplus-watchdog.log 2>&1", INSTALLER)
+        self.assertIn("*/5 * * * * root /usr/local/bin/npmplus-watchdog", INSTALLER)
+        self.assertIn("write_root_file /etc/cron.d/npmplus-watchdog 644", INSTALLER)
+
+    def test_watchdog_snapshot_uninstall_doctor_coverage(self):
+        self.assertEqual(INSTALLER.count("npmplus-crowdsec-heal npmplus-watchdog npmplus-collect-enforcement"), 2,
+                         "watchdog helper must join both snapshot backup and restore loops")
+        for path in ("/etc/cron.d/npmplus-watchdog", "/usr/local/bin/npmplus-watchdog",
+                     "/var/log/npmplus-watchdog.log", "/var/lib/npmplus-watchdog"):
+            self.assertIn(path, INSTALLER, f"uninstall/snapshot must reference {path}")
+        self.assertIn("watchdog cron installed", INSTALLER)
 
 
 if __name__ == "__main__":

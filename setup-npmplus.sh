@@ -993,6 +993,20 @@ run_crowdsec_doctor() (
 		doctor_note "last heal log lines:"
 		tail -5 /var/log/npmplus-crowdsec-heal.log | sed 's/^/        /'
 	fi
+	if [[ -f /etc/cron.d/npmplus-watchdog ]]; then
+		doctor_ok "watchdog cron installed (every 5 minutes)"
+	else
+		doctor_bad "watchdog cron NOT installed - choose Safe update from the main menu"
+		doctor_note "it installs /usr/local/bin/npmplus-watchdog and the 5-minute cron"
+	fi
+	watchdog_fail_count=$(cat /var/lib/npmplus-watchdog/fail-count 2>/dev/null || echo 0)
+	if [[ "$watchdog_fail_count" =~ ^[0-9]+$ ]] && (( watchdog_fail_count > 0 )); then
+		doctor_bad "watchdog sees $watchdog_fail_count consecutive failed probes"
+	fi
+	if [[ -s /var/log/npmplus-watchdog.log ]]; then
+		doctor_note "last watchdog log lines:"
+		tail -5 /var/log/npmplus-watchdog.log | sed 's/^/        /'
+	fi
 
 	doctor_header "8b. host firewall bouncer"
 	if [[ -f /var/lib/npmplus/installed-firewall-bouncer ]]; then
@@ -2033,13 +2047,15 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 	say "removing NPMplus data and tooling"
 	rm -rf -- "$DATA_DIR" "$CROWDSEC_DIR" /opt/anubis-data /opt/anubis.yaml
 	rm -f /etc/cron.d/npmplus-safe-update /etc/cron.d/npmplus-backup \
-		/etc/cron.d/npmplus-crowdsec-heal /etc/cron.d/anubis-honeypot /etc/cron.d/npmplus-collect-enforcement /etc/cron.d/npmplus-collect-anubis
+		/etc/cron.d/npmplus-crowdsec-heal /etc/cron.d/npmplus-watchdog /etc/cron.d/anubis-honeypot /etc/cron.d/npmplus-collect-enforcement /etc/cron.d/npmplus-collect-anubis
 	rm -f /usr/local/bin/npmplus-collect-anubis /usr/local/bin/npmplus-collect-enforcement /usr/local/bin/npmplus-safe-update /usr/local/bin/npmplus-backup \
-		/usr/local/bin/npmplus-crowdsec-heal /usr/local/bin/anubis-honeypot-ban \
+		/usr/local/bin/npmplus-crowdsec-heal /usr/local/bin/npmplus-watchdog /usr/local/bin/anubis-honeypot-ban \
 		/usr/local/sbin/npmplus-wait-for-dns /usr/local/sbin/npmplus-wait-for-crowdsec-lapi \
 		/usr/local/sbin/npmplus-start-protected /usr/local/sbin/npmplus-cloudflare-origin-lock \
 		/usr/local/sbin/npmplus-boot-guard
 	rm -f /var/log/npmplus-update.log /var/log/npmplus-backup.log /var/log/npmplus-crowdsec-heal.log
+	rm -f /var/log/npmplus-watchdog.log /etc/npmplus/watchdog.conf
+	rm -rf /var/lib/npmplus-watchdog
 	remove_admin_lan_proxy
 
 	# Remove only the drop-in owned by this script. Other Docker overrides belong
@@ -2335,6 +2351,8 @@ set_compose_service_image() { # set_compose_service_image <service> <image-ref>
 # ---------------------------------------------------------------------------
 WATCHDOG_STATE_DIR="${WATCHDOG_STATE_DIR:-/var/lib/npmplus-watchdog}"
 WATCHDOG_LOG="${WATCHDOG_LOG:-/var/log/npmplus-watchdog.log}"
+WATCHDOG_LAST_GOOD="${WATCHDOG_LAST_GOOD:-/var/backups/npmplus-last-good}"
+WATCHDOG_WRAPPER="${WATCHDOG_WRAPPER:-/usr/local/bin/npmplus-safe-update}"
 
 watchdog_log() {
 	local message
@@ -2461,10 +2479,27 @@ watchdog_tier2() {
 	return 1
 }
 
-watchdog_final() {
-	# Tier 3 (gated last-good restore) and tier 4 (alert + stop) land in Task 3.
-	# Silent stub for now: an exhausted ladder leaves the audited tier-1/2
-	# failures in the log and the failure count keeps growing visibly.
+watchdog_final() { # $1: consecutive failed probes; tier 3 (gated) then tier 4
+	local alert
+	alert="NPMplus $(hostname): stack unhealthy x$1, ladder exhausted (details: $WATCHDOG_LOG)"
+	if [[ "${NPMPLUS_AUTO_RESTORE,,}" == "on" && -f "$WATCHDOG_LAST_GOOD/complete" ]]; then
+		watchdog_log "tier=3 action=last-good-restore result=started detail=wrapper revert from $WATCHDOG_LAST_GOOD"
+		if timeout --kill-after=5s 1200s env NPMPLUS_WATCHDOG_REVERT=1 \
+			NPMPLUS_AUTO_RESTORE="$NPMPLUS_AUTO_RESTORE" "$WATCHDOG_WRAPPER"; then
+			watchdog_log "tier=3 action=last-good-restore result=recovered detail=stack healthy after revert"
+			printf '0\n' >"$WATCHDOG_STATE_DIR/fail-count"
+			return 0
+		fi
+		watchdog_log "tier=3 action=last-good-restore result=failed detail=wrapper revert did not restore health"
+	else
+		watchdog_log "tier=3 action=last-good-restore result=gated detail=auto-restore off or no complete last-good snapshot"
+	fi
+	# tier 4: stop escalating, start telling someone (spec decision D2)
+	watchdog_log "tier=4 action=alert result=raised detail=$alert"
+	logger -p daemon.err -t npmplus-watchdog "$alert" 2>/dev/null || true
+	if [[ -n "$NPMPLUS_ALERT_URL" ]]; then
+		curl -fsS --max-time 10 --data-raw "$alert" "$NPMPLUS_ALERT_URL" >/dev/null 2>&1 || true
+	fi
 	return 0
 }
 
@@ -4090,7 +4125,7 @@ revert() {
 	fi
 	# Atomic replacement also protects a wrapper still executing this old inode.
 	restore_file "$BACKUP/setup-npmplus.sh" "$SETUP" || return 1
-	for helper in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-collect-enforcement npmplus-collect-anubis; do
+	for helper in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-watchdog npmplus-collect-enforcement npmplus-collect-anubis; do
 		if [[ -s "$BACKUP/$helper" ]]; then
 			restore_file "$BACKUP/$helper" "/usr/local/bin/$helper" || return 1
 		else
@@ -4220,6 +4255,39 @@ trap 'log "update interrupted (SIGTERM) - recovering"; exit 143' TERM
 trap 'exec >>"$DIAGNOSTICS/disconnected.log" 2>&1; log "update disconnected (SIGHUP) - recovering"; exit 129' HUP
 trap 'exec >>"$DIAGNOSTICS/disconnected.log" 2>&1; log "update output closed (SIGPIPE) - recovering"; exit 141' PIPE
 log "diagnostics: $DIAGNOSTICS"
+
+if [[ "${NPMPLUS_WATCHDOG_REVERT:-}" == 1 ]]; then
+	# Tier 3 of the unattended watchdog. NPMPLUS_AUTO_RESTORE is read from the
+	# ENV here: the caller (setup-npmplus.sh --watchdog) already sourced
+	# /etc/npmplus/watchdog.conf and re-exports the gate. This branch runs
+	# BEFORE the pre-flight checks on purpose - the stack it is called for is
+	# exactly the kind the pre-flight refuses to update.
+	if [[ "${NPMPLUS_AUTO_RESTORE:-off}" != "on" || ! -f "$LAST_GOOD/complete" ]]; then
+		log "watchdog revert refused: auto-restore is off or no complete last-good snapshot exists"
+		exit 1
+	fi
+	log "watchdog revert: restoring last-good snapshot $LAST_GOOD"
+	BACKUP="$LAST_GOOD"
+	snapshot_ready=true
+	if ! revert >>"$DIAGNOSTICS/recovery.log" 2>&1; then
+		log "watchdog revert failed: snapshot restore did not complete; diagnostics: $DIAGNOSTICS"
+		cat "$DIAGNOSTICS/recovery.log" 2>/dev/null || true
+		exit 1
+	fi
+	for _wd in $(seq 1 5); do
+		check >/dev/null 2>&1 && break
+		sleep 10
+	done
+	if check >/dev/null 2>&1; then
+		log "watchdog revert recovered: stack healthy after last-good restore"
+		update_complete=true
+		exit 0
+	fi
+	log "watchdog revert failed: stack still unhealthy after last-good restore; diagnostics: $DIAGNOSTICS"
+	cat "$DIAGNOSTICS/recovery.log" 2>/dev/null || true
+	exit 1
+fi
+
 log "preflight: checking the running stack before touching the previous snapshot"
 
 # Never update a stack that is already incomplete; it would produce an unsafe
@@ -4275,7 +4343,7 @@ if [[ -e /opt/anubis.yaml ]]; then
 	cp -a /opt/anubis.yaml "$BACKUP/anubis.yaml"
 fi
 cp -a "$SETUP" "$BACKUP/setup-npmplus.sh"
-for f in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-collect-enforcement npmplus-collect-anubis; do
+for f in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-watchdog npmplus-collect-enforcement npmplus-collect-anubis; do
 	rm -f "$BACKUP/$f" "$BACKUP/cron-$f"
 	if [[ -e "/usr/local/bin/$f" ]]; then
 		cp -a "/usr/local/bin/$f" "$BACKUP/$f"
@@ -4752,6 +4820,18 @@ NPMPLUS_WATCHDOG_THRESHOLD=3
 NPMPLUS_AUTO_RESTORE=off
 NPMPLUS_ALERT_URL=
 EOF
+
+say "installing unattended recovery watchdog (every 5 min, log: /var/log/npmplus-watchdog.log)"
+write_root_file /usr/local/bin/npmplus-watchdog 755 <<'EOF'
+#!/bin/bash
+# thin cron wrapper: all logic lives in the installer so updates ship it atomically
+exec bash /opt/npmplus/setup-npmplus.sh --watchdog >>/var/log/npmplus-watchdog.log 2>&1
+EOF
+write_root_file /etc/cron.d/npmplus-watchdog 644 <<'EOF'
+*/5 * * * * root /usr/local/bin/npmplus-watchdog
+EOF
+touch /var/log/npmplus-watchdog.log && chmod 640 /var/log/npmplus-watchdog.log
+mkdir -p /var/lib/npmplus-watchdog && chmod 700 /var/lib/npmplus-watchdog
 
 # honeypot -> crowdsec bridge: installed here (not just at fresh setup) so
 # improvements like a longer ban duration reach existing installs on --update

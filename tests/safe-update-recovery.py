@@ -18,6 +18,7 @@ PIN_IMAGE = re.search(r"^pin_image\(\).*?^}\n", INSTALLER, re.M | re.S).group()
 
 
 class SafeUpdateTests(unittest.TestCase):
+    REVERT_ENV = {"NPMPLUS_WATCHDOG_REVERT": "1", "NPMPLUS_AUTO_RESTORE": "on"}
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="npmplus-safe-update-")
         self.addCleanup(self.temp.cleanup)
@@ -52,6 +53,34 @@ printf '%s\n' "$*" >>"$FIXTURE_ROOT/systemctl.calls"
 exit 0
 """)
         self.write_tool("iptables", "#!/bin/sh\nexit 1\n")
+        # tar must be hermetic: on a box with real crowdsec/systemd files the
+        # host_security_existing guard (against the REAL /) populates members
+        # that do not exist under the fixture root; filter to what is really
+        # there, exactly like a clean host would.
+        self.write_tool("tar", """#!/bin/bash
+orig=("$@")
+dir=.
+mode=""
+file=""
+members=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -C) dir="$2"; shift 2 ;;
+    -czf|-zcf|-cf) file="$2"; mode=create; shift 2 ;;
+    -xzf|-zxf|-xf|-tvf|-tf) mode=read; shift ;;
+    *) members+=("$1"); shift ;;
+  esac
+done
+if [[ $mode == create ]]; then
+  existing=()
+  for m in "${members[@]}"; do [[ -e "$dir/$m" ]] && existing+=("$m"); done
+  if (( ${#existing[@]} == 0 )); then
+    exec /usr/bin/tar -czf "$file" --files-from /dev/null
+  fi
+  exec /usr/bin/tar -czf "$file" -C "$dir" "${existing[@]}"
+fi
+exec /usr/bin/tar "${orig[@]}"
+""")
         self.write_tool("ip6tables", "#!/bin/sh\nexit 1\n")
         self.write_tool("docker", """#!/bin/bash
 set -eu
@@ -136,10 +165,11 @@ exit 42
         path.write_text(code)
         path.chmod(0o755)
 
-    def run_wrapper(self, case="failure", interrupt=None, close_output=False):
+    def run_wrapper(self, case="failure", interrupt=None, close_output=False, env_extra=None):
         env = {**os.environ, "PATH": str(self.root / "bin") + ":" + os.environ["PATH"], "FIXTURE_ROOT": str(self.root),
                "FIXTURE_CASE": case, "NPMPLUS_UPDATE_TIMEOUT_SECONDS": "1" if case == "timeout" else "20",
                "NPMPLUS_RECOVERY_TIMEOUT_SECONDS": "1"}
+        env.update(env_extra or {})
         log = (self.root / "run.log").open("w+")
         process = subprocess.Popen(["bash", str(self.script)], env=env, stdout=subprocess.PIPE if close_output else log,
                                    stderr=subprocess.STDOUT, start_new_session=True)
@@ -349,6 +379,39 @@ fi
                                 capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
+
+
+    def test_watchdog_revert_branch_refuses_without_auto_restore(self):
+        code, output = self.run_wrapper("failure", env_extra={"NPMPLUS_WATCHDOG_REVERT": "1"})
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("watchdog revert refused", output)
+        calls = (self.root / "docker.calls").read_text() if (self.root / "docker.calls").exists() else ""
+        self.assertNotIn(" down\\n", calls)
+        self.assertEqual((self.data / "compose.yaml").read_text(), self.original)
+
+    def test_watchdog_revert_branch_refuses_without_complete_marker(self):
+        code, output = self.run_wrapper("failure", env_extra=self.REVERT_ENV)
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("watchdog revert refused", output)
+        calls = (self.root / "docker.calls").read_text() if (self.root / "docker.calls").exists() else ""
+        self.assertNotIn(" down\\n", calls)
+
+    def test_watchdog_revert_branch_restores_when_gates_pass(self):
+        (self.backup / "complete").write_text("")
+        (self.backup / "setup-npmplus.sh").write_text("#!/bin/bash\nseeded\n")
+        code, output = self.run_wrapper("failure", env_extra=self.REVERT_ENV)
+        self.assertEqual(code, 0, output)
+        self.assertIn("watchdog revert recovered", output)
+        self.assertEqual((self.data / "compose.yaml").read_text(), "previous-known-good-compose")
+
+    def test_watchdog_revert_branch_does_not_double_recover_on_exit(self):
+        (self.backup / "complete").write_text("")
+        (self.backup / "setup-npmplus.sh").write_text("#!/bin/bash\nseeded\n")
+        code, output = self.run_wrapper("rollback-fails", env_extra=self.REVERT_ENV)
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("watchdog revert failed", output)
+        calls = (self.root / "docker.calls").read_text()
+        self.assertEqual(calls.count(" down\\n"), 1, calls)
 
 
 if __name__ == "__main__":
