@@ -2367,9 +2367,126 @@ watchdog_probe() {
 	return 0
 }
 
-watchdog_escalate() {
-	# Task 2 replaces this stub with tier 1 recreate and tier 2 channel re-pin
-	watchdog_log "tier=0 action=observe result=pending detail=threshold reached"
+watchdog_uptime() {
+	if [[ -n "${UPTIME_SECONDS:-}" ]]; then
+		printf '%s' "$UPTIME_SECONDS"
+		return 0
+	fi
+	awk '{print int($1)}' /proc/uptime
+}
+
+watchdog_pin() { # pin_image under a hard deadline: cron must never hang
+	(
+		local rc=0 waited=0
+		pin_image "$1" &
+		local pid=$!
+		while (( waited < 600 )) && kill -0 "$pid" 2>/dev/null; do
+			sleep 1
+			waited=$((waited + 1))
+		done
+		if kill -0 "$pid" 2>/dev/null; then
+			kill -TERM "$pid" 2>/dev/null || true
+			waited=0
+			while (( waited < 10 )) && kill -0 "$pid" 2>/dev/null; do
+				sleep 1
+				waited=$((waited + 1))
+			done
+			kill -KILL "$pid" 2>/dev/null || true
+			rc=142
+		else
+			wait "$pid"
+			rc=$?
+		fi
+		return "$rc"
+	)
+}
+
+watchdog_tier1() {
+	watchdog_log "tier=1 action=recreate result=started detail=force-recreate from pinned compose"
+	if timeout --kill-after=5s 300s docker compose -f "$COMPOSE_FILE" up -d --force-recreate >/dev/null 2>&1 \
+		&& wait_for_npmplus_healthy "watchdog tier 1" >/dev/null 2>&1 \
+		&& watchdog_probe; then
+		watchdog_log "tier=1 action=recreate result=recovered detail=stack healthy after force-recreate"
+		printf '0\n' >"$WATCHDOG_STATE_DIR/fail-count"
+		return 0
+	fi
+	watchdog_log "tier=1 action=recreate result=failed detail=still unhealthy; trying channel re-pin"
+	return 1
+}
+
+watchdog_tier2() {
+	# the crash-loop case: the pinned channel digest itself is broken but the
+	# channel already carries a fixed build; re-pin without moving tags
+	local svc ref channel pinned changed=0
+	while read -r svc; do
+		ref=$(awk -v service="$svc" '
+			$0 == "  " service ":" { in_service = 1; next }
+			in_service && /^  [^ ]/ { in_service = 0 }
+			in_service && $0 ~ /^    image:/ { sub(/^    image: /, ""); print; exit }
+		' "$COMPOSE_FILE")
+		case "$ref" in
+			*@sha256:*) channel=${ref%@sha256:*} ;;
+			*)
+				watchdog_log "tier=2 action=re-pin result=skipped detail=$svc image $ref is not digest-pinned"
+				continue
+				;;
+		esac
+		pinned=$(watchdog_pin "$channel" 2>/dev/null) || pinned=""
+		if [[ -z "$pinned" ]]; then
+			watchdog_log "tier=2 action=re-pin result=failed detail=could not pull or resolve digest for $channel"
+			return 1
+		fi
+		if [[ "$pinned" == "$ref" ]]; then
+			watchdog_log "tier=2 action=re-pin result=skipped detail=$svc already at newest $channel digest"
+			continue
+		fi
+		if ! set_compose_service_image "$svc" "$pinned"; then
+			watchdog_log "tier=2 action=re-pin result=failed detail=could not rewrite compose for $svc"
+			return 1
+		fi
+		changed=1
+	done <<<"$(timeout --kill-after=5s 20s docker compose -f "$COMPOSE_FILE" config --services)"
+	if (( ! changed )); then
+		watchdog_log "tier=2 action=re-pin result=skipped detail=no channel digest moved"
+		return 1
+	fi
+	if timeout --kill-after=5s 300s docker compose -f "$COMPOSE_FILE" up -d >/dev/null 2>&1 \
+		&& wait_for_npmplus_healthy "watchdog tier 2" >/dev/null 2>&1 \
+		&& watchdog_probe; then
+		watchdog_log "tier=2 action=re-pin result=recovered detail=stack healthy after channel re-pin"
+		printf '0\n' >"$WATCHDOG_STATE_DIR/fail-count"
+		return 0
+	fi
+	watchdog_log "tier=2 action=re-pin result=failed detail=still unhealthy after re-pinned up -d"
+	return 1
+}
+
+watchdog_final() {
+	# Tier 3 (gated last-good restore) and tier 4 (alert + stop) land in Task 3.
+	# Silent stub for now: an exhausted ladder leaves the audited tier-1/2
+	# failures in the log and the failure count keeps growing visibly.
+	return 0
+}
+
+watchdog_escalate() { # $1: consecutive failed probes at escalation time
+	exec 9>"${WATCHDOG_LOCK:-/run/lock/npmplus-maintenance.lock}"
+	if ! flock -n 9; then
+		watchdog_log "action=escalate result=lock-busy detail=another maintenance job is running"
+		return 0
+	fi
+	local now last cooldown="${NPMPLUS_WATCHDOG_COOLDOWN:-1800}"
+	now=$(date +%s)
+	last=$(cat "$WATCHDOG_STATE_DIR/last-escalation" 2>/dev/null) || last=0
+	[[ "$last" =~ ^[0-9]+$ ]] || last=0
+	if (( now - last < cooldown )); then
+		watchdog_log "action=cooldown-suppressed result=waiting detail=last escalation $((now - last))s ago"
+		return 0
+	fi
+	printf '%s\n' "$now" >"$WATCHDOG_STATE_DIR/last-escalation"
+	if ! watchdog_tier1 && ! watchdog_tier2; then
+		watchdog_final "$1"
+	fi
+	return 0
 }
 
 run_watchdog() {
@@ -2389,6 +2506,10 @@ run_watchdog() {
 	[[ "$NPMPLUS_WATCHDOG" == "on" ]] || return 0
 	# an uninstalled or never-installed box has nothing to heal
 	[[ -f "$COMPOSE_FILE" ]] || return 0
+	# a box still booting is not a box in trouble
+	if (( $(watchdog_uptime) < ${NPMPLUS_WATCHDOG_BOOT_GRACE:-900} )); then
+		return 0
+	fi
 	mkdir -p "$WATCHDOG_STATE_DIR" || return 1
 	local fail_count
 	fail_count=$(cat "$WATCHDOG_STATE_DIR/fail-count" 2>/dev/null) || fail_count=""
