@@ -118,6 +118,26 @@ write_root_file() { # write_root_file target mode < content
 	mv -f -- "$tmp" "$target"
 }
 
+# The crowdsec agent runs as root in its container but the auxiliary hardening
+# drops all capabilities, including DAC_OVERRIDE, so plain file modes decide
+# access. The app creates its log dir and files as the runtime user under
+# umask 077 (0700/0600), which locks the agent out of every log-based
+# detection. A default ACL grants uid 0 read access to current and future
+# files in the dir without widening the modes for anyone else.
+grant_crowdsec_log_access() {
+	local logs_dir="$DATA_DIR/nginx/logs"
+	mkdir -p "$logs_dir"
+	if ! command -v setfacl >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+		DEBIAN_FRONTEND=noninteractive apt-get install -y -qq acl >/dev/null 2>&1 || true
+	fi
+	if command -v setfacl >/dev/null 2>&1; then
+		setfacl -R -m u:0:rx "$logs_dir" 2>/dev/null || true
+		setfacl -d -m u:0:rx "$logs_dir" 2>/dev/null || true
+	else
+		echo "note: setfacl unavailable - crowdsec cannot tail $logs_dir until POSIX ACL support is installed (package: acl)" >&2
+	fi
+}
+
 remove_crs_control() {
 	systemctl disable --now npmplus-crs-control.socket npmplus-crs-control.service >/dev/null 2>&1 || true
 	rm -f /etc/systemd/system/npmplus-crs-control.socket /etc/systemd/system/npmplus-crs-control.service
@@ -1606,8 +1626,8 @@ PYTHON
 		rm -rf -- "${DATA_DIR:?}/${item:?}"
 		cp -a "$extract/opt/npmplus/$item" "$DATA_DIR/$item"
 	done
-	# the restored nginx log mount must exist for the crowdsec acquisition
-	mkdir -p "$DATA_DIR/nginx/logs"
+	# the restored nginx log mount must exist and stay readable by the crowdsec agent
+	grant_crowdsec_log_access
 
 	# crowdsec state: only when the backup carries it and this install runs it
 	if [[ "$has_crowdsec" == 1 && -d "$extract/opt/crowdsec" ]]; then
@@ -5304,7 +5324,7 @@ $ADMIN_SECRET_TOPLEVEL
 EOF
 
 chmod 600 "$COMPOSE_FILE"
-mkdir -p "$DATA_DIR/nginx/logs"
+grant_crowdsec_log_access
 
 if [[ "$USE_ANUBIS" == "y" ]]; then
 	say "fetching anubis bot policy $ANUBIS_VERSION (status codes adjusted for auth_request)"
