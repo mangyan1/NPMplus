@@ -2375,7 +2375,8 @@ watchdog_probe() {
 		[[ "$health" == "none" || "$health" == "healthy" ]] || return 1
 	done <<<"$services"
 	timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/443' || return 1
-	curl -fkSs --connect-timeout 5 --max-time 10 https://127.0.0.1:81/api | grep -qE '"status"[[:space:]]*:[[:space:]]*"OK"' || return 1
+	api_body=$(curl -fkSs --connect-timeout 5 --max-time 10 https://127.0.0.1:81/api 2>/dev/null) || return 1
+	grep -qE '"status"[[:space:]]*:[[:space:]]*"OK"' <<<"$api_body" || return 1
 	if grep -q '^APPSEC_URL=.' "$DATA_DIR/crowdsec/crowdsec.conf" 2>/dev/null; then
 		timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/7422' || return 1
 	fi
