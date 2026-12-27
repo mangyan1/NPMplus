@@ -56,7 +56,7 @@ const BotModeControl = () => {
 			help = "crowdsec.botmode.loading";
 			break;
 		case "unavailable":
-			help = "crowdsec.botmode.control-unavailable";
+			help = "crowdsec.bot-mode.control-unavailable";
 			break;
 		case "ineligible":
 			help = "crowdsec.botmode.ineligible";
@@ -68,7 +68,7 @@ const BotModeControl = () => {
 			help = "crowdsec.botmode.applying";
 			break;
 		default:
-			help = data?.retryAfter ? "crowdsec.botmode.control-cooldown" : "crowdsec.botmode.current";
+			help = data?.retryAfter ? "crowdsec.bot-mode.control-cooldown" : "crowdsec.botmode.current";
 	}
 	const showFailedAlert = phase === "failed" || phase === "rollback-failed";
 

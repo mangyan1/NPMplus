@@ -446,7 +446,7 @@ cp() {
 
     def test_public_health_accepts_a_denying_listener_but_rejects_no_listener(self):
         probe = "timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/443'"
-        self.assertEqual(INSTALLER.count(probe), 4)
+        self.assertEqual(INSTALLER.count(probe), 5)
         # A listener that never sends an HTTP success is a supported default
         # vhost policy. Admin API and packet-enforcement checks remain separate.
         with socket.socket() as listener:
@@ -456,6 +456,34 @@ cp() {
             code = probe.replace("/443", f"/{port}")
             self.assertEqual(self.shell(code).returncode, 0)
         self.assertNotEqual(self.shell(code).returncode, 0)
+
+    def test_update_wrapper_forwards_every_enable_flag(self):
+        # The wrapper re-executes the candidate under npmplus-safe-update with an
+        # explicit env allowlist; an enable-flag that is read but not exported is
+        # silently false in the child (rc.7 audit A1: ANUBIS_CATCHALL was dropped).
+        idx = INSTALLER.index('"$candidate" exec /usr/local/bin/npmplus-safe-update')
+        delegation = INSTALLER[max(0, idx - 800):idx]
+        for flag in ("APPSEC", "CRS", "ANUBIS_CATCHALL", "STRICT_BOOT", "CF_ORIGIN_LOCK"):
+            self.assertIn(f"NPMPLUS_ENABLE_{flag}_ON_UPDATE=", delegation, flag)
+
+    def test_conf_sed_rewrites_have_key_existence_guards(self):
+        # sed can only rewrite a line that exists; every ENABLED/API_KEY rewrite
+        # pair must be followed by append guards or an adopted conf is silently
+        # left unenforced while the script logs success (rc.7 audit A3).
+        self.assertEqual(INSTALLER.count('sed -i "s|^ENABLED=.*|ENABLED=true|" "$CONF"'),
+                         INSTALLER.count("|| printf 'ENABLED=true\\n' >>\"$CONF\""))
+        self.assertEqual(INSTALLER.count('sed -i "s|^API_KEY=.*'),
+                         INSTALLER.count("|| printf 'API_KEY=%s\\n'"))
+
+    def test_cloudflare_origin_lock_gates_ipv6(self):
+        # install/update must not abort on IPv6-less kernels: every ip6tables
+        # path in the generated lock script sits behind an ipv6_enabled gate,
+        # mirroring the boot guard (rc.7 audit A2).
+        start = INSTALLER.index('write_root_file /usr/local/sbin/npmplus-cloudflare-origin-lock 0755')
+        script = INSTALLER[start:INSTALLER.index('\twrite_root_file /etc/systemd/system/npmplus-cloudflare-origin-lock.service')]
+        self.assertIn('ipv6_enabled() {', script)
+        guarded = script.count('if ipv6_enabled && command -v ip6tables')
+        self.assertGreaterEqual(guarded, 2, 'start and status paths both gated')
 
     def test_copy_failure_recovers_the_original_database(self):
         result = self.restore(FAIL_APPLY="1")

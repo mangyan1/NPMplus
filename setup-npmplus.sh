@@ -772,16 +772,25 @@ stop_rules() {
 	ipset destroy npcf6 >/dev/null 2>&1 || true
 }
 
+ipv6_enabled() {
+	[[ ! -r /proc/sys/net/ipv6/conf/all/disable_ipv6 ]] ||
+		[[ "$(< /proc/sys/net/ipv6/conf/all/disable_ipv6)" == 0 ]]
+}
+
 start_rules() {
 	if ! refresh; then
 		echo "Cloudflare list refresh failed; using the last validated copy" >&2
 	fi
 	valid_list 4 "$STATE/cloudflare-ips-v4"
-	valid_list 6 "$STATE/cloudflare-ips-v6"
 	load_set npcf4 inet "$STATE/cloudflare-ips-v4"
-	load_set npcf6 inet6 "$STATE/cloudflare-ips-v6"
 	apply_family iptables npcf4 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
-	apply_family ip6tables npcf6 ::1/128 fc00::/7 fe80::/10
+	# The boot guard applies v6 families only when the kernel has IPv6; the
+	# origin lock must agree or install/update aborts on v6-less kernels.
+	if ipv6_enabled && command -v ip6tables >/dev/null 2>&1; then
+		valid_list 6 "$STATE/cloudflare-ips-v6"
+		load_set npcf6 inet6 "$STATE/cloudflare-ips-v6"
+		apply_family ip6tables npcf6 ::1/128 fc00::/7 fe80::/10
+	fi
 }
 
 case "${1:-start}" in
@@ -790,7 +799,9 @@ case "${1:-start}" in
 	stop) stop_rules ;;
 	status)
 		iptables -t raw -C PREROUTING -p tcp -m multiport --dports 80,443 -j NPMPLUS-CF
-		ip6tables -t raw -C PREROUTING -p tcp -m multiport --dports 80,443 -j NPMPLUS-CF
+		if ipv6_enabled && command -v ip6tables >/dev/null 2>&1; then
+			ip6tables -t raw -C PREROUTING -p tcp -m multiport --dports 80,443 -j NPMPLUS-CF
+		fi
 		;;
 	*) echo "usage: $0 {start|refresh|stop|status}" >&2; exit 2 ;;
 esac
@@ -820,6 +831,10 @@ EOF
 	chmod 0644 /etc/cron.d/npmplus-cloudflare-origin-lock
 	systemctl daemon-reload
 	systemctl enable npmplus-cloudflare-origin-lock.service >/dev/null
+}
+
+npmplus_uses_bootstrap_secret_mount() {
+	grep -Fxq "$ADMIN_SECRET_FILE" <<< "$(	docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' npmplus 2>/dev/null)"
 }
 
 run_crowdsec_doctor() (
@@ -2198,10 +2213,6 @@ erase_bootstrap_admin_secret() {
 		chmod 600 "$ADMIN_SECRET_FILE"
 		rm -f "$ADMIN_SECRET_FILE"
 	fi
-}
-
-npmplus_uses_bootstrap_secret_mount() {
-	grep -Fxq "$ADMIN_SECRET_FILE" <<< "$(	docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' npmplus 2>/dev/null)"
 }
 
 wait_for_npmplus_healthy() {
@@ -4727,7 +4738,9 @@ if [[ -s "$CONF" ]]; then
 		key=$(register_bouncer npmplus || true)
 		if [[ -n "$key" ]]; then
 			sed -i "s|^ENABLED=.*|ENABLED=true|" "$CONF"
+			grep -q '^ENABLED=' "$CONF" || printf 'ENABLED=true\n' >>"$CONF"
 			sed -i "s|^API_KEY=.*|API_KEY=$key|" "$CONF"
+			grep -q '^API_KEY=' "$CONF" || printf 'API_KEY=%s\n' $key >>"$CONF"
 			docker compose -f "$DATA_DIR/compose.yaml" restart npmplus >/dev/null 2>&1
 			log "nginx bouncer healed, npmplus restarted"
 		else
@@ -5182,6 +5195,7 @@ if [[ "${1:-}" == "--update" ]]; then
 		chmod 700 "$candidate"
 		NPMPLUS_ENABLE_APPSEC_ON_UPDATE="$ENABLE_APPSEC_ON_UPDATE" \
 			NPMPLUS_ENABLE_CRS_ON_UPDATE="$ENABLE_CRS_ON_UPDATE" \
+			NPMPLUS_ENABLE_ANUBIS_CATCHALL_ON_UPDATE="$ENABLE_ANUBIS_CATCHALL_ON_UPDATE" \
 			NPMPLUS_ENABLE_STRICT_BOOT_ON_UPDATE="$ENABLE_STRICT_BOOT_ON_UPDATE" \
 			NPMPLUS_ENABLE_CF_ORIGIN_LOCK_ON_UPDATE="$ENABLE_CF_ORIGIN_LOCK_ON_UPDATE" \
 			NPMPLUS_SETUP_CANDIDATE="$candidate" exec /usr/local/bin/npmplus-safe-update
@@ -5281,7 +5295,9 @@ if [[ "${1:-}" == "--update" ]]; then
 				KEY=$(register_bouncer npmplus || true)
 				if [[ -n "$KEY" ]]; then
 					sed -i "s|^ENABLED=.*|ENABLED=true|" "$CONF"
+					grep -q '^ENABLED=' "$CONF" || printf 'ENABLED=true\n' >>"$CONF"
 					sed -i "s|^API_KEY=.*|API_KEY=$KEY|" "$CONF"
+					grep -q '^API_KEY=' "$CONF" || printf 'API_KEY=%s\n' $KEY >>"$CONF"
 					say "restarting npmplus to load the bouncer"
 					docker compose -f "$COMPOSE_FILE" restart npmplus
 				fi
@@ -5793,11 +5809,16 @@ SSL_VERIFY=true
 EOF
 			# AppSec is a rigid default (2026-12-24): the URL is wired whenever
 			# CrowdSec is on. Per-host compatibility exceptions live in the dashboard.
-			[[ "$USE_APPSEC" == "y" ]] && sed -i "s|^APPSEC_URL=.*|APPSEC_URL=http://$CROWDSEC_SERVICE_HOST:7422|" "$CONF"
+			[[ "$USE_APPSEC" == "y" ]] && {
+				sed -i "s|^APPSEC_URL=.*|APPSEC_URL=http://$CROWDSEC_SERVICE_HOST:7422|" "$CONF"
+				grep -q '^APPSEC_URL=' "$CONF" || printf 'APPSEC_URL=http://%s:7422\n' "$CROWDSEC_SERVICE_HOST" >>"$CONF"
+			}
 		else
 			# existing conf: just flip ENABLED and rotate the key
 			sed -i "s|^ENABLED=.*|ENABLED=true|" "$CONF"
+			grep -q '^ENABLED=' "$CONF" || printf 'ENABLED=true\n' >>"$CONF"
 			sed -i "s|^API_KEY=.*|API_KEY=$KEY|" "$CONF"
+			grep -q '^API_KEY=' "$CONF" || printf 'API_KEY=%s\n' $KEY >>"$CONF"
 			# v2.17.1-mangyan1.rc.1 shipped the pass-through default for unreadable
 			# bodies; the fail-closed boundary reversal (2026-12-24) converges
 			# existing installs onto dropping them.

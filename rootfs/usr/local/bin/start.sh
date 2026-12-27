@@ -203,7 +203,11 @@ if [ ! -s /data/crowdsec/crowdsec.conf ]; then
 fi
 cp -a /etc/crowdsec.conf.example /data/crowdsec/crowdsec.conf.example
 
-if grep -iq "^ENABLED *= *true$" /data/crowdsec/crowdsec.conf; then
+# The bouncer config may arrive with CRLF endings (Windows-edited files, examples
+# checked out on Windows); a $-anchored grep would miss "true\r" and silently
+# disable the bouncer. Compare after stripping CRs, and require the exact value
+# the lua parser compares against.
+if tr -d '\r' < /data/crowdsec/crowdsec.conf | grep -q "^ENABLED *= *true$"; then
     if [ ! -s /usr/local/nginx/conf/conf.d/crowdsec.conf ]; then
         cp -van /usr/local/nginx/conf/conf.d/crowdsec.conf.disabled /usr/local/nginx/conf/conf.d/crowdsec.conf
     fi
@@ -365,6 +369,13 @@ if [ "$NGINX_LOAD_NTLM_MODULE" = "true" ]; then
 fi
 if [ "$NGINX_LOAD_VHOST_TRAFFIC_STATUS_MODULE" = "true" ]; then
     sed -i "s|#\(load_module.\+ngx_http_vhost_traffic_status_module.so;\)|\1|g" /usr/local/nginx/conf/nginx.conf
+fi
+
+# npmplus-host-detection.mjs drops this marker after direct flag writes; vhost
+# configs regenerate once on the next start so DB state and nginx agree.
+if [ -e /data/nginx/regenerate-once ]; then
+    rm -f /data/nginx/regenerate-once
+    export REGENERATE_ALL="true"
 fi
 
 if [ "$REGENERATE_ALL" = "true" ]; then

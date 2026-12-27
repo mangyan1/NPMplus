@@ -13,7 +13,7 @@
 // and the built-in node:sqlite module, reading the app's own database file.
 
 import { DatabaseSync } from "node:sqlite";
-import { createReadStream, existsSync, readdirSync } from "node:fs";
+import { createReadStream, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 
@@ -95,6 +95,12 @@ function hostDomainMap(db) {
 	// the report or receive flag writes.
 	const hosts = db.prepare("SELECT id, domain_names, enabled FROM proxy_host WHERE is_deleted = 0").all();
 	const byHost = new Map();
+	const wildcard = []; // [".suffix", hostId], longest suffix first (nginx server_name precedence)
+	const register = (name, id) => {
+		if (!name) return;
+		if (name.startsWith("*.")) wildcard.push([name.slice(1), id]);
+		else byHost.set(name, id);
+	};
 	for (const host of hosts) {
 		let names = [];
 		try {
@@ -105,22 +111,28 @@ function hostDomainMap(db) {
 		}
 		if (names.length === 0) names = String(host.domain_names ?? "").split(",");
 		host.display = names.map((name) => String(name).trim()).join(",");
-		for (const domain of names) {
-			const name = String(domain).trim().toLowerCase();
-			if (name) byHost.set(name, host.id);
-		}
+		for (const domain of names) register(String(domain).trim().toLowerCase(), host.id);
 	}
 	// Extra hostnames are optional and only present on installs that use them.
 	if (tableColumns(db, "proxy_host_for_domain")) {
 		for (const row of db.prepare("SELECT proxy_id, domain FROM proxy_host_for_domain").all()) {
-			const name = String(row.domain ?? "").trim().toLowerCase();
-			if (name) byHost.set(name, row.proxy_id);
+			register(String(row.domain ?? "").trim().toLowerCase(), row.proxy_id);
 		}
 	}
-	return { hosts, byHost };
+	wildcard.sort((a, b) => b[0].length - a[0].length);
+	const findHostId = (name) => {
+		const exact = byHost.get(name);
+		if (exact !== undefined) return exact;
+		for (const [suffix, id] of wildcard) {
+			// "*." matches exactly one label, as a wildcard vhost does in nginx.
+			if (name.endsWith(suffix) && !name.slice(0, -suffix.length).includes(".")) return id;
+		}
+		return undefined;
+	};
+	return { hosts, byHost, findHostId };
 }
 
-async function collectSignals(logsDir, byHost, cutoff) {
+async function collectSignals(logsDir, findHostId, cutoff) {
 	const signals = new Map();
 	if (!existsSync(logsDir)) return signals;
 	for (const file of readdirSync(logsDir)) {
@@ -131,7 +143,7 @@ async function collectSignals(logsDir, byHost, cutoff) {
 			if (!m) continue;
 			const when = parseLogTime(m[1]);
 			if (when !== null && when < cutoff) continue; // unparsable timestamps stay in the window (conservative)
-			const hostId = byHost.get(logHost(m[2]));
+			const hostId = findHostId(logHost(m[2]));
 			if (hostId === undefined) continue;
 			const contentType = m[5];
 			if (!signals.has(hostId)) signals.set(hostId, []);
@@ -159,9 +171,9 @@ async function runDetectionPass(opts) {
 			return;
 		}
 		const legacy = !columns.includes(FLAG_COLUMN);
-		const { hosts, byHost } = hostDomainMap(db);
+		const { hosts, findHostId } = hostDomainMap(db);
 		const cutoff = Date.now() - opts.days * 86400000;
-		const signals = await collectSignals(opts.logs, byHost, cutoff);
+		const signals = await collectSignals(opts.logs, findHostId, cutoff);
 
 		process.stdout.write(
 			`npmplus-host-detection: ${opts.days}-day window over ${opts.logs}; mode: ${legacy || !opts.apply ? "report-only (legacy database schema — flag column missing)" : "apply"}\n`,
@@ -175,13 +187,14 @@ async function runDetectionPass(opts) {
 				continue;
 			}
 			const { classification, inactive } = classifyHost(signals.get(host.id) ?? []);
-			let action;
-			if (classification === "api-only") action = "exempt-challenge";
-			else if (inactive) action = "challenge-on (inactive default)";
-			else action = "challenge-on";
+			// An absent log signal is not evidence: keep whatever the operator set.
+			// Only observed traffic may change a flag — to exemption (api-only)
+			// or back to challenge (browser/mixed).
+			const desired = classification === "api-only" ? 1 : inactive ? null : 0;
+			let action = desired === 1 ? "exempt-challenge" : desired === 0 ? "challenge-on" : "unchanged (no traffic in window)";
 			if (legacy) action += " (not applied — report-only)";
 			process.stdout.write(`${host.display}	${classification}	${action}	${exclusionCommand(opts.db, host.id)}\n`);
-			if (!legacy) writes.push([classification === "api-only" ? 1 : 0, host.id]);
+			if (!legacy && desired !== null) writes.push([desired, host.id]);
 		}
 
 		if (writes.length > 0 && opts.apply && !legacy) {
@@ -194,7 +207,15 @@ async function runDetectionPass(opts) {
 				db.exec("ROLLBACK");
 				throw error;
 			}
-			process.stdout.write(`applied ${writes.length} host flag updates in one transaction (rollback: the --update snapshot)\n`);
+			// The flags reach nginx only through rendered vhost configs; ask
+			// start.sh to regenerate them once on the next container start.
+			let regenNote = "virtual-host configs regenerate on the next container start";
+			try {
+				writeFileSync("/data/nginx/regenerate-once", "written by npmplus-host-detection.mjs\n");
+			} catch {
+				regenNote = "WARNING: could not write /data/nginx/regenerate-once; regenerate vhosts manually";
+			}
+			process.stdout.write(`applied ${writes.length} host flag updates in one transaction (rollback: the --update snapshot; ${regenNote})\n`);
 		}
 	} finally {
 		db.close();

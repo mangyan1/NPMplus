@@ -222,5 +222,26 @@ class BotModeTests(unittest.TestCase):
         self.assertIsNone(self.dispatch(b'BOTSTAT\n', uid=1001))
 
 
+class DashboardI18nTests(unittest.TestCase):
+    """Every crowdsec.* message id the CrowdSec dashboard pages render must
+    exist in en.json (or be a template prefix). A missing id shows the raw key
+    string to the operator — BotModeControl shipped two such keys in rc.7."""
+
+    def test_dashboard_translation_keys_exist(self):
+        import json
+        root = Path(__file__).resolve().parents[1]
+        en = json.loads((root / 'frontend' / 'translations' / 'ui' / 'en.json').read_text(encoding='utf-8'))
+        missing = []
+        for page in sorted((root / 'frontend' / 'src' / 'pages' / 'Crowdsec').rglob('*.tsx')):
+            for key in sorted(set(re.findall(r'"(crowdsec\.[a-z0-9+-]+\.[a-z0-9.+-]+[a-z0-9-])"', page.read_text(encoding='utf-8')))):
+                if key in en or any(
+                    k.startswith(key + '.') or k.startswith(key + '-')
+                    or (key.endswith(('.', '-')) and k.startswith(key))
+                    for k in en
+                ):
+                    continue
+                missing.append(f'{page.name}: {key}')
+        self.assertEqual(missing, [], 'message ids used but absent from en.json: ' + ', '.join(missing))
+
 if __name__ == '__main__':
     unittest.main()
