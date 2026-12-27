@@ -129,7 +129,7 @@ const BotModeControl = () => {
 				</Modal.Header>
 				<Modal.Body>
 					{BOT_MODES.map((mode) => {
-						const unavailable = data?.installed ? !data.installed[mode] : false;
+						const pendingInstall = data?.installed ? !data.installed[mode] : false;
 						return (
 							<Form.Check
 								key={mode}
@@ -139,7 +139,7 @@ const BotModeControl = () => {
 								id={`crowdsec-bot-mode-${mode}`}
 								value={mode}
 								checked={picked === mode}
-								disabled={unavailable || change.isPending}
+								disabled={change.isPending}
 								onChange={() => setPicked(mode)}
 								label={
 									<>
@@ -149,7 +149,7 @@ const BotModeControl = () => {
 												{intl.formatMessage({ id: "crowdsec.botmode.current-badge" })}
 											</span>
 										)}
-										{unavailable && (
+										{pendingInstall && (
 											<span className="badge bg-secondary-lt">
 												{intl.formatMessage({ id: "crowdsec.botmode.not-installed" })}
 											</span>

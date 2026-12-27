@@ -355,7 +355,7 @@
 	"crowdsec.botmode.name.balanced": "Balanced",
 	"crowdsec.botmode.name.permissive": "Permissive",
 	"crowdsec.botmode.name.strict": "Strict",
-	"crowdsec.botmode.not-installed": "not installed on this host",
+	"crowdsec.botmode.not-installed": "bundle is fetched automatically when you apply",
 	"crowdsec.botmode.rollback-failed": "The mode change failed and the automatic rollback also failed. Check the CrowdSec agent log under System logs.",
 	"crowdsec.botmode.title": "Bot challenge mode",
 	"crowdsec.botmode.unknown": "The CrowdSec agent did not report a recognized mode. Verify the host setup before changing modes.",

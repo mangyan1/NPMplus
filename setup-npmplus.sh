@@ -5297,7 +5297,7 @@ if [[ "${1:-}" == "--update" ]]; then
 					sed -i "s|^ENABLED=.*|ENABLED=true|" "$CONF"
 					grep -q '^ENABLED=' "$CONF" || printf 'ENABLED=true\n' >>"$CONF"
 					sed -i "s|^API_KEY=.*|API_KEY=$KEY|" "$CONF"
-					grep -q '^API_KEY=' "$CONF" || printf 'API_KEY=%s\n' $KEY >>"$CONF"
+					grep -q '^API_KEY=' "$CONF" || printf 'API_KEY=%s\n' "$KEY" >>"$CONF"
 					say "restarting npmplus to load the bouncer"
 					docker compose -f "$COMPOSE_FILE" restart npmplus
 				fi
@@ -5818,7 +5818,7 @@ EOF
 			sed -i "s|^ENABLED=.*|ENABLED=true|" "$CONF"
 			grep -q '^ENABLED=' "$CONF" || printf 'ENABLED=true\n' >>"$CONF"
 			sed -i "s|^API_KEY=.*|API_KEY=$KEY|" "$CONF"
-			grep -q '^API_KEY=' "$CONF" || printf 'API_KEY=%s\n' $KEY >>"$CONF"
+			grep -q '^API_KEY=' "$CONF" || printf 'API_KEY=%s\n' "$KEY" >>"$CONF"
 			# v2.17.1-mangyan1.rc.1 shipped the pass-through default for unreadable
 			# bodies; the fail-closed boundary reversal (2026-12-24) converges
 			# existing installs onto dropping them.
