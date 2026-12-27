@@ -32,6 +32,8 @@ jobs:
         env:
           NPMPLUS_TEST_IMAGE: npmplus:ci
         run: python3 tests/forbidden-protection.py
+      - name: verify crowdsec log-visibility durability contract
+        run: python3 tests/log-durability.py
       - name: verify the AppSec challenge keeps its own CSP
         run: docker run --rm --network none --entrypoint python3 -v "$PWD":/repo:ro npmplus:ci /repo/tests/appsec-challenge-csp.py
       - name: start the stack
