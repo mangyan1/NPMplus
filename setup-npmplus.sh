@@ -148,7 +148,7 @@ grant_crowdsec_log_access() {
 }
 
 crowdsec_in_compose() {
-	docker compose -f "$COMPOSE_FILE" config --services 2>/dev/null | grep -qx crowdsec
+	grep -qx crowdsec <<<"$(docker compose -f "$COMPOSE_FILE" config --services 2>/dev/null)"
 }
 
 # Healthcheck run INSIDE the crowdsec container (the container-side mount is
