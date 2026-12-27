@@ -4,7 +4,7 @@ NPMplus provides a web dashboard for publishing services through Nginx. Maintain
 
 It is based on [ZoeyVid/NPMplus](https://github.com/ZoeyVid/NPMplus) and the original [Nginx Proxy Manager](https://github.com/NginxProxyManager/nginx-proxy-manager). [Project website](https://mangyan1.github.io/NPMplus/)
 
-![The NPMplus security overview showing CrowdSec and Anubis status, local bans, attack mix, WAF verdicts, and a geographic attack map](docs/security-overview.webp)
+![NPMplus security overview: CrowdSec and Anubis status, bans, attack mix, WAF verdicts, attack map](docs/security-overview.webp)
 
 [Install](#install) · [Open the dashboard](#open-the-dashboard) · [Maintenance](#maintenance) · [What this fork adds](#what-this-fork-adds) · [Guides and help](#get-help)
 
@@ -23,7 +23,7 @@ sha256sum -c setup-npmplus.sh.sha256 &&
 sudo bash setup-npmplus.sh
 ```
 
-Review the script before running it on a production host. Select **Install NPMplus**, then answer the questions; if you are unsure, press Enter to accept the displayed default. The recommended defaults enable CrowdSec, CrowdSec AppSec, the firewall bouncer, and Anubis. Anubis's global catch-all challenge defaults off so APIs, licensing servers, webhooks, monitors, and other non-browser clients keep working, and AppSec can be turned off per proxy host if an application has a confirmed compatibility problem.
+Review the script before running it. Select **Install NPMplus**, then answer the questions; if you are unsure, press Enter to accept the displayed default. The recommended defaults enable CrowdSec, CrowdSec AppSec, the firewall bouncer, and Anubis. Anubis's global catch-all challenge defaults off so APIs, licensing servers, webhooks, monitors, and other non-browser clients keep working, and AppSec can be turned off per proxy host if an application has a confirmed compatibility problem.
 
 Installer 1.85 uses fork-maintained [CrowdSec](security-images/crowdsec/README.md) and [Anubis](security-images/anubis/README.md) builds with matching pinned Anubis policies. Existing RC installers keep their original behavior; the build guides explain maintenance.
 
@@ -84,11 +84,11 @@ NPMplus can generate and automatically rotate ECH keys: fill `/opt/npmplus/tls/e
 ## What this fork adds
 
 - One interactive installer for installation, updates, diagnostics, restore, and uninstall, with loopback-only dashboard access by default.
-- CrowdSec, AppSec WAF, and firewall-bouncer protection that fails closed, with per-host AppSec switches and protected startup keeping public ports closed until CrowdSec enforcement and service health are proven. A default-on AppSec bot challenge gates suspicious automation with a lightweight human check: behavioral scoring, operator-chosen strictness, and named exclusions for search engines, AI crawlers, API paths, and ACME renewals.
+- CrowdSec, AppSec WAF, and firewall-bouncer protection that fails closed, with per-host AppSec switches and protected startup keeping public ports closed until CrowdSec enforcement and service health are proven. A default-on AppSec bot challenge gates suspicious automation with a lightweight human check: behavioral scoring, operator-chosen strictness, and named exclusions for search engines, crawlers, APIs, and ACME renewals.
 - Optional Cloudflare-only origin filtering, Anubis bot protection and honeypot bans, Caddy redirects, and a recommended UFW set: 443/tcp+udp public, SSH and the admin UI restricted to the private LAN.
 - Safe monthly updates with automatic rollback, daily backups, and CrowdSec credential healing, plus hardened auxiliary containers (read-only root filesystems, dropped capabilities, `no-new-privileges`) and daily container CVE monitoring.
 - Proxy hosts, redirects, streams, access lists, [geoblocking](docs/geoblocking.md), certificates from Let's Encrypt or another ACME authority, HTTP/3, modern TLS, mTLS, OIDC, `auth_request`, and load balancing.
-- A CrowdSec and Anubis security dashboard with a paginated **Attackers** view, AppSec WAF monitoring, per-host attack evidence, local bans with exact-decision unban, and audit logging. See [investigating observed attackers](docs/attacker-investigation.md) and [attack evidence and limits](docs/security-telemetry.md#attack-evidence-details).
+- A CrowdSec and Anubis security dashboard with a paginated **Attackers** view, AppSec WAF monitoring, per-host attack evidence, local bans with exact-decision unban, and audit logging. See [attacker investigation](docs/attacker-investigation.md) and [attack evidence limits](docs/security-telemetry.md#attack-evidence-details).
 - Security headers, strict browser policy, protected session cookies, server-side logout revocation, Argon2id password hashing, rate limits, and single-use login challenges.
 
 See [Changes in this fork](ADVANCED.md#changes-in-this-fork-vs-zoeyvidnpmplus) and [Advanced configuration](ADVANCED.md) for details; guides written for other Nginx Proxy Manager versions may not match NPMplus.
