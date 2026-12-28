@@ -98,13 +98,6 @@ const api = async (route) => {
 			hasNext: false,
 			matched: 1,
 		});
-	if (apiPath === "/crowdsec/anubis")
-		return respond({
-			configured: true,
-			honeypot: { status: "ready", decisionsAvailable: true, activeCount: 0, truncated: false, items: [] },
-			container: { up: true, error: null },
-			recent: [],
-		});
 	if (apiPath === "/crowdsec/insights") return respond({ ...insights, home: homeKnown ? insights.home : null });
 	if (apiPath === "/crowdsec/metrics")
 		return respond({

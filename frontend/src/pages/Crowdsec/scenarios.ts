@@ -97,10 +97,6 @@ const presentScenario = (raw: string): ScenarioPresentation => {
 
 	const rest = stripAuthor(raw);
 
-	// the anubis bridge's trap catches get their own bucket, matching the
-	// dashboard's dedicated honeypot card
-	if (rest === "anubis-honeypot") return present(raw, "Anubis honeypot", "honeypot");
-
 	// vpatch-cve-2024-1234 -> "vPatch CVE-2024-1234"
 	if (vpatchPrefixRe.test(rest)) return present(raw, `vPatch ${humanize(rest.slice(7))}`, "waf");
 	// appsec rules and engine blocks

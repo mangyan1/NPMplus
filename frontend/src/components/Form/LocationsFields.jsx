@@ -785,7 +785,6 @@ export function LocationsFields({ name = "locations", disabled, isClone }) {
 																			})}
 																		</option>
 																		<option value="none">none</option>
-																		<option value="anubis">anubis</option>
 																		<option value="tinyauth">tinyauth</option>
 																		<option value="oauth2proxy">oauth2proxy</option>
 																		<option value="voidauth">voidauth</option>

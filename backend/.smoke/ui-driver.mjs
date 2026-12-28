@@ -11,7 +11,7 @@ const decisions = [
 		value: "203.0.113.9",
 		type: "ban",
 		origin: "cscli",
-		scenario: "anubis-honeypot",
+		scenario: "crowdsecurity/http-probing",
 		duration: "24h",
 		until: iso(3 * 86400 * 1000),
 		simulated: false,
@@ -152,7 +152,7 @@ const proxyHosts = [
 		certificate: null,
 		accessLists: [],
 		npmplusAccessListType: "public",
-		npmplusAuthRequest: "anubis",
+		npmplusAuthRequest: "none",
 		locations: [],
 		enabled: true,
 		meta: { nginxOnline: true, nginxErr: null },
@@ -171,7 +171,6 @@ const activityCount = (index) => {
 let appsecConfigured = true;
 let metricsMissing = false;
 let metricsFailure = false;
-let anubisReportFailure = false;
 let attackerFailure = false;
 let countsTruncated = false;
 let telemetryState = "observed";
@@ -496,66 +495,6 @@ const api = async (route, { rejectSession = false } = {}) => {
 			averageLapiMs: 500,
 			averageParsingMs: 2,
 		});
-	if (apiPath === "/crowdsec/anubis-report" && anubisReportFailure)
-		return route.fulfill({
-			status: 503,
-			contentType: "application/json",
-			body: JSON.stringify({ error: { message: "fixture outage" } }),
-		});
-	if (apiPath === "/crowdsec/anubis-report")
-		return respond({
-			metrics: {
-				status: "observed",
-				observedAt: iso(0),
-				start: iso(-3600000),
-				end: iso(0),
-				partial: true,
-				totals: { issued: url.searchParams.get("window") === "1" ? 0 : 14, validated: 9, failed: null },
-			},
-			ledger: {
-				attemptsStatus: "observed",
-				status: "observed",
-				observedAt: iso(0),
-				gap: true,
-				pending: false,
-				total: 2,
-				page: 1,
-				items: [
-					{ id: "attempt", time: iso(-60000), ip: "2001:db8::1234", kind: "accepted", activeBan: true },
-					{ id: "seen", time: iso(-120000), ip: "198.51.100.7", kind: "observed", activeBan: null },
-				],
-			},
-			coverage: {
-				total: 1,
-				page: 1,
-				items: [
-					{
-						id: 1,
-						domains: ["browser.example.test"],
-						anubis: true,
-						customUpstream: false,
-						locationsTruncated: false,
-						locations: [{ path: "/api", anubis: false, customUpstream: false }],
-					},
-				],
-			},
-		});
-	if (apiPath === "/crowdsec/anubis")
-		return respond({
-			configured: true,
-			checkedAt: iso(0),
-			log: { modifiedAt: iso(-60_000), sizeBytes: 24, truncated: false, entries: 3, uniqueIps: 2 },
-			bridge: { status: "failed", checkedAt: iso(-60_000), applied: 1, failed: 1, invalid: 0, pendingBytes: 12 },
-			honeypot: {
-				status: "ready",
-				decisionsAvailable: true,
-				activeCount: 1,
-				truncated: false,
-				items: decisions.filter((decision) => decision.scenario === "anubis-honeypot"),
-			},
-			container: { up: true, error: null, httpStatus: 403 },
-			recent: ["203.0.113.9"],
-		});
 	if (apiPath === "/crowdsec/alerts") {
 		// mirrors the route: it returns at most the cap and says when it cut
 		const matched = addressAlerts.filter((alert) => url.searchParams.get("value") === alert.source.ip);
@@ -611,7 +550,7 @@ page.on("console", (message) => {
 	if (message.type() !== "error") return;
 	if (attackerFailure && message.text().includes("503")) return;
 	if (accountFailure && message.text().includes("503")) return;
-	if ((metricsFailure || anubisReportFailure) && message.text().includes("503")) return;
+	if (metricsFailure && message.text().includes("503")) return;
 	if (
 		expectedManualBanError &&
 		message.text().includes("400") &&
@@ -674,16 +613,6 @@ check(
 	(await page.getByRole("tab", { name: "System", exact: true }).getAttribute("aria-selected")) === "true",
 );
 await page.getByRole("tab", { name: "Overview", exact: true }).click();
-for (const name of [/Anubis/u, /Honeypot/u]) {
-	await serviceShortcuts.getByRole("button", { name }).click();
-	await page.getByRole("dialog").waitFor();
-	await page.getByRole("dialog").getByRole("button", { name: /close/iu }).first().click();
-	await page.getByRole("dialog").waitFor({ state: "hidden" });
-}
-check(
-	"Anubis and honeypot service shortcuts open and close their detail dialog",
-	(await page.getByRole("dialog").count()) === 0,
-);
 const exploration = page.locator("details").filter({ hasText: "Explore detection details" });
 check("technical detection filters start collapsed", (await exploration.getAttribute("open")) === null);
 await exploration.locator("summary").focus();
@@ -956,108 +885,6 @@ check(
 );
 alertOverflow = false;
 await toggleBan("203.0.113.9");
-
-await page.getByRole("tab", { name: "Overview" }).click();
-await page.getByRole("button", { name: /Honeypot decisions/iu }).click();
-const anubisModal = page.getByRole("dialog");
-const anubisText = await anubisModal.innerText();
-check(
-	"Anubis KPI opens health and catch details",
-	anubisText.includes("Anubis is up") && anubisText.includes("203.0.113.9"),
-	anubisText,
-);
-check(
-	"honeypot details report bridge failures independently of reachability",
-	anubisText.includes("HTTP 403") &&
-		anubisText.includes("1 ban commands accepted, 1 failed; 12 bytes pending") &&
-		(await anubisModal.locator(".alert-warning").filter({ hasText: "Last run:" }).count()) === 1,
-	anubisText,
-);
-check(
-	"honeypot log counts explain retained scope and missing event timestamps",
-	anubisText.includes("3 entries / 2 distinct IPs") &&
-		anubisText.includes("Retained address entries have no event timestamps"),
-	anubisText,
-);
-await anubisModal.getByRole("heading", { name: "Anubis outcomes" }).waitFor();
-check(
-	"Anubis counters show absent validation metrics as unknown",
-	(await anubisModal.innerText()).includes("Failed validations") &&
-		(await anubisModal.getByText("\u2014", { exact: true }).count()) >= 1,
-);
-await anubisModal.getByLabel("Anubis reporting window").selectOption("1");
-await anubisModal.getByText("0", { exact: true }).waitFor();
-check(
-	"Anubis window changes retrieve scoped metrics",
-	(await anubisModal.getByText("0", { exact: true }).count()) === 1,
-);
-await anubisModal.locator("summary").filter({ hasText: "Host configuration" }).click();
-check(
-	"Anubis coverage shows custom-location exceptions",
-	(await anubisModal.innerText()).includes("/api: Anubis not selected"),
-);
-await anubisModal.locator("summary").filter({ hasText: "Honeypot observation" }).click();
-await anubisModal.getByText("Detection evidence", { exact: true }).first().click();
-await anubisModal
-	.getByText("No alert context kept for this ban (alerts are pruned after their retention)", { exact: true })
-	.waitFor();
-check(
-	"honeypot evidence explains unavailable request fingerprints",
-	(await anubisModal.innerText()).includes("no request path, User-Agent"),
-);
-await anubisModal.getByText("Detection evidence", { exact: true }).first().click();
-await anubisModal.getByText("Detection evidence", { exact: true }).nth(1).click();
-await anubisModal.getByRole("region", { name: "Alert 99", exact: true }).waitFor();
-check(
-	"honeypot evidence loads same-IP alerts without claiming the same request",
-	(await anubisModal.innerText()).includes("They may describe separate activity"),
-);
-await anubisModal.getByText("Detection evidence", { exact: true }).nth(1).click();
-
-check(
-	"Anubis history separates observation time and accepted IPv6 bans",
-	(await anubisModal.innerText()).includes("2001:db8::1234") &&
-		(await anubisModal.innerText()).includes("Ban command accepted") &&
-		(await anubisModal.innerText()).includes("Unknown"),
-);
-await anubisModal.locator("summary").filter({ hasText: "Host configuration" }).click();
-await anubisModal.locator("summary").filter({ hasText: "Honeypot observation" }).click();
-await page.waitForFunction(() => getComputedStyle(document.querySelector('[role="dialog"]')).opacity === "1");
-await page.screenshot({ path: "backend/.smoke/ui-security-anubis.png", animations: "disabled" });
-await page.setViewportSize({ width: 320, height: 900 });
-check("honeypot details fit a 320px viewport", await anubisModal.evaluate((el) => el.scrollWidth <= el.clientWidth));
-await page.screenshot({ path: "backend/.smoke/ui-security-anubis-mobile.png", animations: "disabled" });
-await anubisModal.locator("summary").filter({ hasText: "Honeypot observation" }).click();
-await anubisModal.getByText("2001:db8::1234", { exact: true }).first().scrollIntoViewIfNeeded();
-check(
-	"Anubis IPv6 history stays within the mobile modal",
-	await anubisModal.evaluate((el) => el.scrollWidth <= el.clientWidth),
-);
-await page.screenshot({ path: "backend/.smoke/ui-security-anubis-history-mobile.png", animations: "disabled" });
-await page.setViewportSize({ width: 1280, height: 900 });
-anubisReportFailure = true;
-await anubisModal.getByLabel("Anubis reporting window").selectOption("6");
-await anubisModal.getByRole("button", { name: "Retry reporting" }).waitFor();
-check(
-	"Anubis initial reporting failure offers retry",
-	(await anubisModal.innerText()).includes("Reporting unavailable"),
-);
-anubisReportFailure = false;
-await anubisModal.getByRole("button", { name: "Retry reporting" }).click();
-await anubisModal.getByRole("heading", { name: "Anubis outcomes" }).waitFor();
-check(
-	"Anubis reporting recovers after retry",
-	(await anubisModal.getByLabel("Anubis reporting window").inputValue()) === "6",
-);
-anubisReportFailure = true;
-await anubisModal.getByLabel("Anubis reporting window").selectOption("24");
-await anubisModal.getByText("Refresh failed. Displayed reporting is stale.", { exact: true }).waitFor();
-check(
-	"Anubis failed refresh identifies cached data as stale",
-	(await anubisModal.getByText("14", { exact: true }).count()) === 1,
-);
-anubisReportFailure = false;
-await anubisModal.getByRole("button", { name: /close/iu }).first().click();
 
 await page.getByRole("tab", { name: "WAF" }).click();
 await page.getByLabel("Proxy host", { exact: true }).waitFor();
@@ -1389,17 +1216,14 @@ check(
 telemetryState = "observed";
 await page.goto(`${baseUrl}/nginx/proxy-hosts`, { waitUntil: "load" });
 await page.getByRole("heading", { name: "Proxy Hosts", exact: true }).waitFor();
-check("proxy-host list shows when Anubis is enabled", (await page.getByText("Anubis enabled").count()) === 1);
 await page.getByRole("button", { name: "Add Proxy Host" }).click();
 const proxyModal = page.getByRole("dialog");
 const appsecToggle = proxyModal.getByRole("checkbox", { name: /Disable CrowdSec AppSec/iu });
 check("new proxy hosts leave AppSec enabled by default", !(await appsecToggle.isChecked()));
 const authRequest = proxyModal.locator("#npmplusAuthRequest");
-check("new proxy hosts leave Anubis off by default", (await authRequest.inputValue()) === "none");
-await authRequest.selectOption("anubis");
-check("Anubis can be selected per proxy host", (await authRequest.inputValue()) === "anubis");
+check("new proxy hosts leave the auth-request provider off by default", (await authRequest.inputValue()) === "none");
 check(
-	"Anubis guidance distinguishes browser sites from APIs",
+	"Auth-request guidance distinguishes browser sites from APIs",
 	(await proxyModal.getByText(/Leave it off for APIs, webhooks, and licensing services/u).count()) === 1,
 );
 await page.screenshot({ path: "backend/.smoke/ui-proxy-host-protection.png", fullPage: true });

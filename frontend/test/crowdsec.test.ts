@@ -91,8 +91,6 @@ it("known scenario families get readable labels and categories", () => {
 	assert.equal(scenarioCategory("crowdsecurity/http-sqli-probing"), "injection");
 	assert.equal(scenarioCategory("crowdsecurity/http-bad-user-agent"), "suspicious-client");
 	assert.equal(scenarioLabel("manual/web-ui"), "Manual ban");
-	assert.equal(scenarioCategory("anubis-honeypot"), "honeypot");
-	assert.equal(scenarioLabel("anubis-honeypot"), "Anubis honeypot");
 	assert.equal(scenarioCategory("update : +15000/-0 IPs"), "sync");
 	assert.equal(scenarioLabel("update : +15000/-0 IPs"), "Community blocklist sync");
 });

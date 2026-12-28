@@ -635,7 +635,6 @@ const ProxyHostModal = ({ id, isClone, remove, close, formRef }) => {
 																				}}
 																			>
 																				<option value="none">none</option>
-																				<option value="anubis">anubis</option>
 																				<option value="tinyauth">
 																					tinyauth
 																				</option>

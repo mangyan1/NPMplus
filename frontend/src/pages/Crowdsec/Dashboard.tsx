@@ -2,7 +2,6 @@ import {
 	IconActivity,
 	IconBell,
 	IconBellOff,
-	IconBug,
 	IconChevronRight,
 	IconRefresh,
 	IconShield,
@@ -14,7 +13,7 @@ import { lazy, type KeyboardEvent as ReactKeyboardEvent, Suspense, useEffect, us
 import Alert from "react-bootstrap/Alert";
 import type { CrowdsecInsightsItem } from "src/api/backend";
 import { Button } from "src/components";
-import { useAnubisStatus, useCrowdsecInsights, useCrowdsecMetrics } from "src/hooks";
+import { useCrowdsecInsights, useCrowdsecMetrics } from "src/hooks";
 import { formatDateTime, intl, T } from "src/locale";
 import ActiveBans from "./ActiveBans";
 import ActivityStrip from "./ActivityStrip";
@@ -34,11 +33,9 @@ import SystemLogs from "./SystemLogs";
 import SystemMetrics from "./SystemMetrics";
 import type { DashboardTab, KpiKind } from "./shared";
 import {
-	anubisServiceStatus,
 	appsecStatus,
 	boundedCount,
 	clampWindowHours,
-	honeypotStatus,
 	notificationPlan,
 	WINDOW_HOURS_DEFAULT,
 	WINDOW_OPTIONS,
@@ -94,7 +91,6 @@ const CrowdsecDashboard = () => {
 	const [showNotificationHelp, setShowNotificationHelp] = useState(false);
 	const insights = useCrowdsecInsights(windowHours);
 	const metrics = useCrowdsecMetrics();
-	const anubis = useAnubisStatus();
 
 	useEffect(() => {
 		if (!notificationsEnabled || typeof Notification === "undefined" || Notification.permission !== "granted")
@@ -147,7 +143,7 @@ const CrowdsecDashboard = () => {
 	// queries live in the tab components rather than this page
 	const refresh = async () => {
 		setAttackerRefresh((value) => value + 1);
-		await Promise.all([insights.refetch(), metrics.refetch(), anubis.refetch()]);
+		await Promise.all([insights.refetch(), metrics.refetch()]);
 		await queryClient.invalidateQueries({ queryKey: ["crowdsec-decisions"] });
 		await queryClient.invalidateQueries({ queryKey: ["crowdsec-alert-history"] });
 		await queryClient.invalidateQueries({ queryKey: ["security-telemetry"] });
@@ -162,18 +158,6 @@ const CrowdsecDashboard = () => {
 		{ id: "hosts", label: "crowdsec.tabs.hosts" },
 		{ id: "system", label: "crowdsec.tabs.system" },
 	];
-	const serviceStatus =
-		anubis.isError && !anubis.data
-			? { label: "crowdsec.anubis.container-down", tone: "red" as const }
-			: anubis.isRefetchError
-				? { label: "crowdsec.status.stale", tone: "orange" as const }
-				: anubisServiceStatus(anubis.data);
-	const trapStatus =
-		anubis.isError && !anubis.data
-			? { label: "crowdsec.anubis.honeypot-unavailable", tone: "red" as const }
-			: anubis.isRefetchError
-				? { label: "crowdsec.status.stale", tone: "orange" as const }
-				: honeypotStatus(anubis.data);
 	const crowdsecStatus =
 		insights.isError && !insights.data
 			? { label: "crowdsec.status.down", tone: "red" }
@@ -194,13 +178,12 @@ const CrowdsecDashboard = () => {
 				: notificationsEnabled
 					? "crowdsec.notifications.on"
 					: "crowdsec.notifications.off";
-	const partialRefreshFailed = insights.isRefetchError || metrics.isRefetchError || anubis.isRefetchError;
-	const secondarySourceUnavailable = (metrics.isError && !metrics.data) || (anubis.isError && !anubis.data);
+	const partialRefreshFailed = insights.isRefetchError || metrics.isRefetchError;
+	const secondarySourceUnavailable = metrics.isError && !metrics.data;
 	const metricsDegraded = metrics.data && metrics.data.available === false;
 	const lastUpdatedAt = Math.min(
 		insights.data ? insights.dataUpdatedAt : Number.POSITIVE_INFINITY,
 		metrics.data ? metrics.dataUpdatedAt : Number.POSITIVE_INFINITY,
-		anubis.data ? anubis.dataUpdatedAt : Number.POSITIVE_INFINITY,
 	);
 	const moveTabFocus = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
 		let nextIndex: number | undefined;
@@ -276,7 +259,7 @@ const CrowdsecDashboard = () => {
 								<Button
 									actionType="secondary"
 									variant="outline"
-									isLoading={insights.isLoading || metrics.isLoading || anubis.isLoading}
+									isLoading={insights.isLoading || metrics.isLoading}
 									aria-label={intl.formatMessage({ id: "crowdsec.refresh" })}
 									onClick={refresh}
 								>
@@ -304,13 +287,6 @@ const CrowdsecDashboard = () => {
 								icon: IconShieldCheck,
 								status: wafStatus,
 								action: () => setTab("waf"),
-							},
-							{ name: "Anubis", icon: IconShield, status: serviceStatus, action: () => setKpi("anubis") },
-							{
-								name: intl.formatMessage({ id: "crowdsec.overview.honeypot" }),
-								icon: IconBug,
-								status: trapStatus,
-								action: () => setKpi("anubis"),
 							},
 						].map(({ name, icon: Icon, status, action }) => (
 							<button key={name} type="button" className={styles.serviceItem} onClick={action}>
@@ -451,18 +427,6 @@ const CrowdsecDashboard = () => {
 											/>
 										}
 										onClick={() => setKpi("community")}
-									/>
-									<Metric
-										label={<T id="crowdsec.kpi.honeypot" />}
-										icon={<IconBug size={20} />}
-										scope={<T id="crowdsec.overview.active-now" />}
-										value={boundedCount(
-											anubis.data?.honeypot.activeCount,
-											anubis.data?.honeypot.truncated,
-										)}
-										tone={trapStatus.tone}
-										description={<T id={trapStatus.label} />}
-										onClick={() => setKpi("anubis")}
 									/>
 								</div>
 								<div className={styles.wafOverview}>
@@ -617,7 +581,6 @@ const CrowdsecDashboard = () => {
 				kind={kpi}
 				insights={insights.data}
 				metrics={metrics.data}
-				anubis={anubis.data}
 				onClose={() => setKpi(null)}
 				onNavigate={setTab}
 				onFilterScenario={(value) => quickFilter(setScenario, value)}

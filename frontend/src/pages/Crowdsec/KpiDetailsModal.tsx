@@ -1,14 +1,13 @@
 import { type ReactNode, useId } from "react";
 import Alert from "react-bootstrap/Alert";
 import Modal from "react-bootstrap/Modal";
-import type { AnubisStatus, CrowdsecInsights, CrowdsecInsightsItem, CrowdsecMetrics } from "src/api/backend";
+import type { CrowdsecInsights, CrowdsecInsightsItem, CrowdsecMetrics } from "src/api/backend";
 import { Button } from "src/components";
-import { formatDateTime, intl, T } from "src/locale";
-import AnubisMonitoring from "./AnubisMonitoring";
+import { intl, T } from "src/locale";
 import styles from "./Dashboard.module.css";
 import { midTruncate, scenarioLabel } from "./scenarios";
 import type { DashboardTab, KpiKind } from "./shared";
-import { anubisServiceStatus, boundedCount, honeypotStatus } from "./shared";
+import { boundedCount } from "./shared";
 
 const ItemList = ({
 	title,
@@ -50,7 +49,6 @@ const KpiDetailsModal = ({
 	kind,
 	insights,
 	metrics,
-	anubis,
 	onClose,
 	onNavigate,
 	onFilterScenario,
@@ -58,7 +56,6 @@ const KpiDetailsModal = ({
 	kind: KpiKind | null;
 	insights?: CrowdsecInsights;
 	metrics?: CrowdsecMetrics;
-	anubis?: AnubisStatus;
 	onClose: () => void;
 	onNavigate: (tab: DashboardTab) => void;
 	onFilterScenario: (scenario: string) => void;
@@ -68,10 +65,7 @@ const KpiDetailsModal = ({
 		attacks: "crowdsec.kpi.attacks",
 		local: "crowdsec.kpi.local",
 		community: "crowdsec.kpi.community",
-		anubis: "crowdsec.kpi.honeypot",
 	};
-	const serviceStatus = anubisServiceStatus(anubis);
-	const trapStatus = honeypotStatus(anubis);
 	const navigate = (tab: DashboardTab) => {
 		onClose();
 		onNavigate(tab);
@@ -156,157 +150,6 @@ const KpiDetailsModal = ({
 									<strong>{intl.formatNumber(item.count)}</strong>
 								</div>
 							))}
-					</>
-				)}
-				{kind === "anubis" && (
-					<>
-						<div className="d-flex flex-wrap gap-2 mb-3">
-							<span className={`badge bg-${serviceStatus.tone}-lt`}>
-								<T id={serviceStatus.label} />
-							</span>
-							<span className={`badge bg-${trapStatus.tone}-lt`}>
-								<T id={trapStatus.label} />
-							</span>
-						</div>
-						<p className="text-secondary">
-							<T id="crowdsec.anubis.honeypot-help" />
-						</p>
-						<dl className="row small">
-							<dt className="col-sm-5">
-								<T id="crowdsec.anubis.observed" />
-							</dt>
-							<dd className="col-sm-7">
-								{anubis?.checkedAt ? formatDateTime(anubis.checkedAt) : "—"}
-								{anubis?.container.httpStatus && ` (HTTP ${anubis.container.httpStatus})`}
-							</dd>
-							<dt className="col-sm-5">
-								<T id="crowdsec.anubis.log-modified" />
-							</dt>
-							<dd className="col-sm-7">{anubis?.log ? formatDateTime(anubis.log.modifiedAt) : "—"}</dd>
-							<dt className="col-sm-5">
-								<T id="crowdsec.anubis.retained" />
-							</dt>
-							<dd className="col-sm-7">
-								{anubis?.log ? (
-									<T
-										id="crowdsec.anubis.retained-count"
-										data={{ entries: anubis.log.entries, ips: anubis.log.uniqueIps }}
-									/>
-								) : (
-									"—"
-								)}
-							</dd>
-							<dt className="col-sm-5">
-								<T id="crowdsec.anubis.bridge" />
-							</dt>
-							<dd className="col-sm-7">
-								<T id={`crowdsec.anubis.bridge-${anubis?.bridge?.status ?? "unavailable"}`} />
-								{anubis?.bridge?.checkedAt && ` (${formatDateTime(anubis.bridge.checkedAt)})`}
-							</dd>
-						</dl>
-						{anubis?.log?.truncated && (
-							<p className="small text-secondary">
-								<T id="crowdsec.anubis.log-truncated" />
-							</p>
-						)}
-						{anubis?.bridge?.checkedAt && (
-							<Alert
-								variant={["failed", "stale"].includes(anubis.bridge.status) ? "warning" : "secondary"}
-							>
-								<T
-									id="crowdsec.anubis.bridge-counts"
-									data={{
-										applied: anubis.bridge.applied ?? 0,
-										failed: anubis.bridge.failed ?? 0,
-										pending: anubis.bridge.pendingBytes ?? 0,
-									}}
-								/>
-							</Alert>
-						)}
-						<Alert variant="info">
-							<T id="crowdsec.anubis.reporting-scope" />
-						</Alert>
-						<AnubisMonitoring />
-						{typeof anubis?.honeypot.activeCount === "number" ? (
-							<div className="h2">
-								<T
-									id={
-										anubis.honeypot.truncated
-											? "crowdsec.anubis.active-at-least"
-											: "crowdsec.anubis.active"
-									}
-									data={{ count: anubis.honeypot.activeCount }}
-								/>
-							</div>
-						) : (
-							<Alert variant="warning">
-								<T id="crowdsec.anubis.decisions-unavailable" />
-							</Alert>
-						)}
-						<h4>
-							<T id="crowdsec.anubis.bans" />
-						</h4>
-						{(anubis?.honeypot.itemsTruncated || anubis?.honeypot.truncated) && (
-							<p className="text-secondary">
-								<T id="crowdsec.anubis.items-limited" data={{ count: anubis.honeypot.items.length }} />
-							</p>
-						)}
-						{anubis?.honeypot.items.length ? (
-							<div className="table-responsive">
-								<table className="table table-sm align-middle mb-0">
-									<thead>
-										<tr>
-											<th>
-												<T id="crowdsec.source" />
-											</th>
-											<th>
-												<T id="crowdsec.reason" />
-											</th>
-											<th>
-												<T id="crowdsec.expires" />
-											</th>
-										</tr>
-									</thead>
-									<tbody>
-										{anubis.honeypot.items.map((item) => (
-											<tr key={item.id}>
-												<td className="text-break">{item.value}</td>
-												<td title={item.scenario}>{scenarioLabel(item.scenario)}</td>
-												<td className="text-nowrap">
-													{item.until ? formatDateTime(item.until) : item.duration}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
-						) : (
-							<div className="text-secondary">
-								<T
-									id={
-										anubis?.honeypot.decisionsAvailable === false
-											? "crowdsec.anubis.decisions-unavailable"
-											: "crowdsec.anubis.empty"
-									}
-								/>
-							</div>
-						)}
-						<h4 className="mt-4">
-							<T id="crowdsec.anubis.recent" />
-						</h4>
-						{anubis?.recent.length ? (
-							<div>
-								{anubis.recent.map((ip, index) => (
-									<span key={`${ip}-${index}`} className="badge bg-secondary-lt me-1 mb-1">
-										{ip}
-									</span>
-								))}
-							</div>
-						) : (
-							<div className="text-secondary">
-								<T id="crowdsec.anubis.recent-empty" />
-							</div>
-						)}
 					</>
 				)}
 			</Modal.Body>
