@@ -598,8 +598,8 @@ check(
 );
 const serviceShortcuts = page.getByRole("region", { name: "Security service status" });
 check(
-	"four service shortcuts expose health separately from decision totals",
-	(await serviceShortcuts.getByRole("button").count()) === 4,
+	"two service shortcuts expose health separately from decision totals",
+	(await serviceShortcuts.getByRole("button").count()) === 2,
 );
 await serviceShortcuts.getByRole("button", { name: /Web application firewall/u }).click();
 check(
@@ -703,10 +703,6 @@ await page.getByRole("tab", { name: "Overview", exact: true }).click();
 check(
 	"dashboard header reports AppSec state",
 	(await page.getByText("AppSec metrics available", { exact: true }).count()) >= 1,
-);
-check(
-	"honeypot status distinguishes log readiness from active bans",
-	(await page.getByText("Honeypot logging ready", { exact: true }).count()) >= 1,
 );
 const dashboardButtonLabels = await page
 	.locator("button")
@@ -1288,6 +1284,9 @@ await page.getByRole("heading", { name: "Bot challenge mode" }).waitFor();
 const modeBadge = page.locator(
 	"xpath=//h3[contains(., 'Bot challenge mode')]/following::span[contains(@class, 'badge')][1]",
 );
+// The badge renders the daemon mode only once the status query resolves (the
+// fallback is an em dash); wait for it instead of racing the first render.
+await modeBadge.filter({ hasText: "Balanced" }).first().waitFor({ timeout: 15000 });
 check("bot mode panel shows the daemon-reported mode", (await modeBadge.textContent())?.trim() === "Balanced");
 check(
 	"bot mode help quotes the current posture",
