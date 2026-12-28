@@ -21,123 +21,9 @@ INSTALLER = (Path(__file__).resolve().parents[1] / "setup-npmplus.sh").read_text
 RESTORE = re.search(r"^run_restore\(\) \(\n.*?^\)\n", INSTALLER, re.M | re.S).group()
 BACKUP = re.search(r"write_root_file /usr/local/bin/npmplus-backup 755 <<'EOF'\n(.*?)\nEOF", INSTALLER, re.S).group(1)
 ENFORCEMENT = re.search(r"write_root_file /usr/local/bin/npmplus-collect-enforcement 755 <<'EOF'\n(.*?)\nEOF", INSTALLER, re.S).group(1)
-HONEYPOT = re.search(r"write_root_file /usr/local/bin/anubis-honeypot-ban 755 <<'EOF'\n(.*?)\nEOF", INSTALLER, re.S).group(1)
-ANUBIS = re.search(r"write_root_file /usr/local/bin/npmplus-collect-anubis 755 <<'EOF'\n(.*?)\nEOF", INSTALLER, re.S).group(1)
 
 
 class RecoveryTests(unittest.TestCase):
-    def test_anubis_policy_uses_the_pinned_images_validated_source(self):
-        metadata = re.search(r"^read_anubis_image_metadata\(\).*?^}\n", INSTALLER, re.M | re.S).group()
-        policy = re.search(r"^anubis_policy\(\).*?^}\n", INSTALLER, re.M | re.S).group()
-        stub = '''
-docker() {
- case "$*" in
-  *org.opencontainers.image.version*) printf '%s\\n' "$FIXTURE_VERSION" ;;
-  *io.npmplus.upstream.revision*) printf '%s\\n' "$FIXTURE_REVISION" ;;
-  *) return 1 ;;
- esac
-}
-fetch() {
- printf '%s\\n' "$1" >"$FIXTURE_ROOT/policy-url"
- printf 'bots: []\\nstatus_codes:\\n  CHALLENGE: 200\\n  DENY: 200\\nstore:\\n  backend: memory\\n  parameters: {}\\nhoneypot:\\n  implementation: naive\\n' >"$3"
-}
-'''
-        code = stub + metadata + policy + '\nread_anubis_image_metadata fake@sha256:fixed\nanubis_policy "$ANUBIS_VERSION" n "$ANUBIS_SOURCE_REVISION"\n'
-        valid = {"FIXTURE_VERSION": "v1.27.0-mangyan1.security.1", "FIXTURE_REVISION": "d39e26cedcc96bea5e4915297c756e7eec74aaf7"}
-        result = self.shell(code, **valid)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "policy-url").read_text().strip(), "https://raw.githubusercontent.com/TecharoHQ/anubis/" + valid["FIXTURE_REVISION"] + "/data/botPolicies.yaml")
-        self.assertIn("CHALLENGE: 401", (self.root / "opt/anubis.yaml").read_text())
-        self.assertIn("backend: bbolt", (self.root / "opt/anubis.yaml").read_text())
-        for version, revision in [("v1.27.0", valid["FIXTURE_REVISION"]), ("v1.27.0-mangyan1.security.1", "main")]:
-            with self.subTest(version=version, revision=revision):
-                (self.root / "policy-url").unlink(missing_ok=True)
-                result = self.shell(code, FIXTURE_VERSION=version, FIXTURE_REVISION=revision)
-                self.assertNotEqual(result.returncode, 0, result.stderr)
-                self.assertFalse((self.root / "policy-url").exists())
-
-    def test_honeypot_bridge_detects_reset_and_regrowth_beyond_old_cursor(self):
-        directory = self.root / "opt/anubis-data/anubis"
-        directory.mkdir(parents=True)
-        log = directory / "honeypot.addrs"
-        stub = 'docker() { echo "$*" >>"$FIXTURE_ROOT/ban.calls"; }\n'
-        log.write_text("203.0.113.1\n")
-        self.assertEqual(self.shell(stub + HONEYPOT).returncode, 0)
-        log.write_text("2001:db8::1234\n")
-        result = self.shell(stub + HONEYPOT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("2001:db8::1234", (self.root / "ban.calls").read_text())
-
-    def test_anubis_metrics_are_bounded_private_and_preserved_after_failed_fetch(self):
-        directory = self.root / "opt/anubis-data/anubis"
-        directory.mkdir(parents=True)
-        stub = '''
-docker() { printf '172.21.0.8\\n'; }
-curl() {
- printf '%s\\n' "$*" >"$FIXTURE_ROOT/curl.args"
- [[ "${FAIL_METRICS:-0}" == 0 ]] || return 22
- printf 'process_start_time_seconds 1000\\n'
-}
-'''
-        result = self.shell(stub + ANUBIS)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        output = directory / "anubis-metrics.prom"
-        self.assertIn("process_start_time_seconds", output.read_text())
-        arguments = (self.root / "curl.args").read_text()
-        self.assertIn("--max-filesize 524288", arguments)
-        self.assertIn("http://172.21.0.8:9090/metrics", arguments)
-        self.assertNotIn("127.0.0.1:9090:9090", INSTALLER)
-        result = self.shell(stub + ANUBIS, FAIL_METRICS="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("process_start_time_seconds", output.read_text())
-        self.assertEqual(list(directory.glob("anubis-metrics.*")), [output])
-
-    def test_honeypot_failures_retry_without_replaying_successful_prefix(self):
-        import json
-        directory = self.root / "opt/anubis-data/anubis"
-        directory.mkdir(parents=True)
-        log = directory / "honeypot.addrs"
-        first = "203.0.113.1\n"
-        log.write_text(first + "2001:db8::1\n")
-        stub = '''
-docker() {
- echo "$*" >>"$FIXTURE_ROOT/ban.calls"
- [[ "$*" != *2001:db8* || "${FAIL_BAN:-0}" == 0 ]]
-}
-'''
-        failed = self.shell(stub + HONEYPOT, FAIL_BAN="1")
-        self.assertNotEqual(failed.returncode, 0, failed.stderr)
-        cursor = self.root / "opt/anubis-data/anubis-honeypot.pos"
-        self.assertEqual(int(cursor.read_text()), len(first))
-        status = json.loads((directory / "honeypot-bridge.json").read_text())
-        self.assertEqual(status["status"], "failed")
-        self.assertEqual(status["applied"], 1)
-        self.assertEqual(status["failed"], 1)
-        retried = self.shell(stub + HONEYPOT)
-        self.assertEqual(retried.returncode, 0, retried.stderr)
-        self.assertEqual(int(cursor.read_text()), log.stat().st_size)
-        calls = (self.root / "ban.calls").read_text()
-        self.assertEqual(calls.count("203.0.113.1"), 1)
-        self.assertEqual(calls.count("2001:db8::1"), 2)
-        journal = (directory / "honeypot-attempts.log").read_text()
-        self.assertEqual(len(journal.splitlines()), 3)
-        self.assertIn("failed 2001:db8::1", journal)
-        self.assertIn("accepted 2001:db8::1", journal)
-
-    def test_honeypot_keeps_partial_lines_pending_and_refuses_a_held_lock(self):
-        directory = self.root / "opt/anubis-data/anubis"
-        directory.mkdir(parents=True)
-        log = directory / "honeypot.addrs"
-        log.write_text("203.0.113.1")
-        result = self.shell(HONEYPOT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        cursor = self.root / "opt/anubis-data/anubis-honeypot.pos"
-        self.assertEqual(int(cursor.read_text()), 0)
-        log.write_text("203.0.113.1\n")
-        locked = self.shell('exec 7>/run/lock/anubis-honeypot-ban.lock\nflock -n 7\n' + HONEYPOT)
-        self.assertEqual(locked.returncode, 0, locked.stderr)
-        self.assertEqual(int(cursor.read_text()), 0)
-
     def test_acquisition_guarded_merge_converges_and_refuses_custom(self):
         # The guarded merge converges an installer-managed AppSec list onto the
         # canonical set (crowdsecurity/appsec-default + npmplus/crs-observe) and
@@ -211,6 +97,87 @@ docker() {
             "--update flow must run the convergence (wrapper never reaches the deploy section)",
         )
 
+    def retire(self, code):
+        # retire_anubis lives inside the safe-update wrapper heredoc; extract
+        # it and exercise it against the fixture host layout. Unlike the
+        # shared shell() helper this rewrites fixture paths with forward
+        # slashes, so the installer's unquoted literal paths survive bash on
+        # Windows as well as Linux (the shared helper's backslash root gets
+        # eaten as escapes in unquoted contexts).
+        wrapper = re.search(
+            r"write_root_file /usr/local/bin/npmplus-safe-update 700 <<'EOF'\n(.*?)\nEOF",
+            INSTALLER, re.S).group(1)
+        retire = re.search(r"^retire_anubis\(\) \{\n.*?^\}\n", wrapper, re.M | re.S)
+        self.assertIsNotNone(retire, "the safe-update wrapper must define retire_anubis()")
+        harness = r"""
+log() { printf '%s\n' "$*"; }
+docker() {
+  echo "$*" >>"$FIXTURE_ROOT/docker.calls"
+  case "$*" in
+    inspect*anubis*) return "${ANUBIS_CONTAINER_STATE:-0}" ;;
+    rm*anubis*) return 0 ;;
+    *config*--quiet*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+"""
+        script = re.sub(
+            r"(?<![\w}$])/(opt|var|run|etc)/",
+            lambda m: self.root.as_posix() + m.group(),
+            harness + retire.group() + code)
+        return subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True, text=True,
+            env={**os.environ, "FIXTURE_ROOT": self.root.as_posix()})
+
+    def test_retire_anubis_removes_the_legacy_service_and_every_artifact(self):
+        (self.data / "compose.yaml").write_bytes((
+            "services:\n"
+            "  npmplus:\n"
+            "    image: test\n"
+            "    environment:\n"
+            "      - AUTH_REQUEST_ANUBIS_UPSTREAM"
+            "=legacy-value\n"
+            "      - ANUBIS_HONEYPOT_LOG_FILE=/run/npmplus-anubis/honeypot.addrs\n"
+            "    volumes:\n"
+            "      - /opt/anubis-data/anubis:/run/npmplus-anubis:ro\n"
+            "  anubis:\n"
+            "    container_name: npmplus-anubis\n"
+            '    image: ghcr.io/mangyan1/npmplus:anubis@sha256:' + "0" * 64 + "\n"
+            "    volumes:\n"
+            "      - /opt/anubis.yaml:/etc/anubis/server.conf:ro\n"
+            "  crowdsec:\n"
+            "    image: crowdsec:test\n"
+        ).encode())
+        (self.root / "opt/anubis.yaml").write_text("policy\n")
+        (self.root / "opt/anubis-data/anubis").mkdir(parents=True)
+        (self.root / "etc/cron.d").mkdir(parents=True, exist_ok=True)
+        (self.root / "etc/cron.d/anubis-honeypot").write_text("* * * * * root x\n")
+        (self.root / "etc/cron.d/npmplus-collect-anubis").write_text("* * * * * root x\n")
+        result = self.retire(
+            'COMPOSE_FILE="/opt/npmplus/compose.yaml"\nretire_anubis\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        remaining = (self.data / "compose.yaml").read_text()
+        self.assertNotIn("anubis", remaining.lower())
+        self.assertIn("npmplus:", remaining)
+        self.assertIn("crowdsec:", remaining)
+        self.assertFalse((self.root / "opt/anubis.yaml").exists())
+        self.assertFalse((self.root / "opt/anubis-data").exists())
+        self.assertFalse((self.root / "etc/cron.d/anubis-honeypot").exists())
+        self.assertFalse((self.root / "etc/cron.d/npmplus-collect-anubis").exists())
+        self.assertIn("rm -f npmplus-anubis", (self.root / "docker.calls").read_text())
+
+    def test_retire_anubis_is_a_noop_without_a_legacy_install(self):
+        (self.data / "compose.yaml").write_bytes("services:\n  npmplus:\n    image: test\n".encode())
+        before = (self.data / "compose.yaml").read_text()
+        result = self.retire(
+            'ANUBIS_CONTAINER_STATE=1\n'
+            'COMPOSE_FILE="/opt/npmplus/compose.yaml"\nretire_anubis\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.data / "compose.yaml").read_text(), before)
+        calls = (self.root / "docker.calls").read_text()
+        self.assertNotIn("rm", calls)
+        self.assertNotIn("compose", calls)
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="npmplus-recovery-")
         self.addCleanup(self.temp.cleanup)
@@ -460,10 +427,10 @@ cp() {
     def test_update_wrapper_forwards_every_enable_flag(self):
         # The wrapper re-executes the candidate under npmplus-safe-update with an
         # explicit env allowlist; an enable-flag that is read but not exported is
-        # silently false in the child (rc.7 audit A1: ANUBIS_CATCHALL was dropped).
+        # (rc.7 audit A1: an enable flag was dropped here once).
         idx = INSTALLER.index('"$candidate" exec /usr/local/bin/npmplus-safe-update')
         delegation = INSTALLER[max(0, idx - 800):idx]
-        for flag in ("APPSEC", "CRS", "ANUBIS_CATCHALL", "STRICT_BOOT", "CF_ORIGIN_LOCK"):
+        for flag in ("APPSEC", "CRS", "STRICT_BOOT", "CF_ORIGIN_LOCK"):
             self.assertIn(f"NPMPLUS_ENABLE_{flag}_ON_UPDATE=", delegation, flag)
 
     def test_conf_sed_rewrites_have_key_existence_guards(self):

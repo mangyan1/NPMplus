@@ -29,9 +29,9 @@ jobs:
       matrix:
         include:
           # recommended security defaults: crowdsec + appsec + firewall bouncer
-          # + anubis with API-safe catch-all off + cloudflare trust (UFW is disabled below)
+          # + cloudflare trust (UFW is disabled below)
           - name: defaults
-          # explicit admin credentials with firewall bouncer + challenge-all off,
+          # explicit admin credentials with firewall bouncer,
           # caddy on, cloudflare trust off, private-LAN admin, and unattended upgrades
           - name: alternate
     steps:
@@ -70,7 +70,7 @@ jobs:
           printf '[Service]\nTimeoutStartSec=0\n' | sudo tee /etc/systemd/system/docker.service.d/99-operator-owned.conf >/dev/null
       # the answers are piped to every prompt, so the full interactive path runs
       # on a clean disposable vm: compose generation, ufw, crowdsec with bouncer
-      # registration, anubis policy fetch, all crons installed
+      # registration, all crons installed
       - name: run setup-npmplus.sh end to end (${{ matrix.name }})
         env:
           TEST_ADMIN_PASSWORD: 'Smoke${NOT_SET}-Password-1'
@@ -99,8 +99,6 @@ jobs:
               '' # crowdsec
               '' # firewall bouncer
               '' # strict boot protection
-              '' # anubis
-              '' # challenge all
               y  # caddy
               '' # cloudflare
               n  # optional Cloudflare-only origin lock
@@ -115,8 +113,6 @@ jobs:
               "$TEST_ADMIN_PASSWORD"
               y # crowdsec
               n # firewall bouncer
-              y # anubis
-              n # challenge all
               y # caddy
               n # cloudflare
               n # host networking
@@ -182,14 +178,6 @@ jobs:
             exit 1
           fi
           sudo docker compose -f /opt/npmplus/compose.yaml config --images | grep -q '@sha256:'
-          sudo test -f /opt/anubis-data/anubis/honeypot.addrs
-          sudo grep -Fq '/opt/anubis-data/anubis:/run/npmplus-anubis:ro' /opt/npmplus/compose.yaml
-          sudo grep -Fq 'ANUBIS_HONEYPOT_LOG_FILE=/run/npmplus-anubis/honeypot.addrs' /opt/npmplus/compose.yaml
-          sudo docker exec npmplus test -f /run/npmplus-anubis/honeypot.addrs
-          if sudo grep -q 'name: everything-else' /opt/anubis.yaml; then
-            echo "Anubis challenge-all unexpectedly enabled despite the safe default/explicit no" >&2
-            exit 1
-          fi
           if [[ "${{ matrix.name }}" == "alternate" ]]; then
             sudo grep -Fq '127.0.0.1:81:81/tcp' /opt/npmplus/compose.yaml
             sudo systemctl is-active --quiet npmplus-admin-lan.socket
@@ -224,16 +212,12 @@ jobs:
             fi
             sudo grep -qx 'PartOf=docker.service' \
               /etc/systemd/system/crowdsec-firewall-bouncer.service.d/10-npmplus-container-lapi.conf
-            for container in npmplus npmplus-anubis npmplus-caddy; do
+            for container in npmplus npmplus-caddy; do
               test "$(sudo docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" = on-failure
             done
             rules="$(sudo iptables-save)"
             grep -Eq '^-A INPUT .*--match-set crowdsec-blacklists src.* -j (DROP|REJECT)$' <<<"$rules"
             grep -Eq '^-A FORWARD .*--match-set crowdsec-blacklists src.* -j (DROP|REJECT)$' <<<"$rules"
-          fi
-          if sudo docker logs npmplus-anubis 2>&1 | grep -q "can't init honeypot subsystem"; then
-            echo "Anubis failed to initialize its honeypot" >&2
-            exit 1
           fi
           sudo test -x /usr/local/sbin/npmplus-wait-for-dns
           sudo grep -q '^ExecStartPre=/usr/local/sbin/npmplus-wait-for-dns$' \
@@ -385,12 +369,11 @@ jobs:
         if: matrix.name == 'defaults'
         run: |
           # Reproduce the legacy VM state: a version-3 wrapper plus a setup
-          # copy installed without its execute bit, plus the root-owned Anubis
-          # data directory produced by v1.6. Also reproduce the real reboot
-          # failure: Docker preserved an empty resolver file in the existing
-          # host-networked container. The downloaded current script must repair
-          # all three before entering the transactional update.
-          sudo sed -i 's/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=10/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=3/' /usr/local/bin/npmplus-safe-update
+          # copy installed without its execute bit. Also reproduce the real
+          # reboot failure: Docker preserved an empty resolver file in the
+          # existing host-networked container. The downloaded current script
+          # must repair both before entering the transactional update.
+          sudo sed -i 's/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=3/' /usr/local/bin/npmplus-safe-update
           sudo chmod 0644 /opt/npmplus/setup-npmplus.sh
           for _ in $(seq 1 30); do
             health="$(sudo docker inspect --format '{{.State.Health.Status}}' npmplus)"
@@ -408,20 +391,6 @@ jobs:
             sleep 2
           done
           test "$api_ready" = true
-          # Reproduce the affected RC layout: the honeypot source and nested
-          # destination were both auto-created as directories. The update must
-          # repair the file, migrate the mount, and recreate npmplus before its
-          # transactional preflight checks the baseline.
-          sudo docker stop npmplus-anubis
-          sudo rm -f /opt/anubis-data/anubis/honeypot.addrs
-          sudo mkdir /opt/anubis-data/anubis/honeypot.addrs
-          sudo mkdir -p /opt/npmplus/anubis/honeypot.addrs
-          sudo sed -i \
-            's|/opt/anubis-data/anubis:/run/npmplus-anubis:ro|/opt/anubis-data/anubis/honeypot.addrs:/data/anubis/honeypot.addrs:ro|' \
-            /opt/npmplus/compose.yaml
-          sudo sed -i '/ANUBIS_HONEYPOT_LOG_FILE=/d' /opt/npmplus/compose.yaml
-          sudo chown -R 0:0 /opt/anubis-data
-          sudo docker start npmplus-anubis
           sudo docker exec npmplus sh -c ': > /etc/resolv.conf'
           # Reproduce an existing install that opted out of AppSec. The explicit
           # update flag must survive delegation through the safe-update wrapper.
@@ -465,13 +434,8 @@ jobs:
           # execve of the same 0700 file works. The contract is "root-executable
           # and private", which is exactly mode 700.
           test "$(sudo stat -c '%a' /opt/npmplus/setup-npmplus.sh)" = 700
-          sudo grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=10' /usr/local/bin/npmplus-safe-update
+          sudo grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11' /usr/local/bin/npmplus-safe-update
           sudo test -f /var/backups/npmplus-last-good/override.yaml
-          test "$(stat -c '%u:%g' /opt/anubis-data)" = '1000:1000'
-          sudo test -f /opt/anubis-data/anubis/honeypot.addrs
-          sudo grep -Fq '/opt/anubis-data/anubis:/run/npmplus-anubis:ro' /opt/npmplus/compose.yaml
-          sudo grep -Fq 'ANUBIS_HONEYPOT_LOG_FILE=/run/npmplus-anubis/honeypot.addrs' /opt/npmplus/compose.yaml
-          sudo docker exec npmplus test -f /run/npmplus-anubis/honeypot.addrs
           sudo docker exec npmplus awk '$1 == "nameserver" && $2 != "" { found=1; exit } END { exit !found }' /etc/resolv.conf
           test "$(sudo docker inspect --format '{{.Image}}' npmplus)" != \
             "$(sudo docker inspect --format '{{.Image}}' npmplus-caddy)"
@@ -625,7 +589,7 @@ jobs:
         if: matrix.name == 'defaults'
         run: |
           sudo systemctl stop npmplus-public.service
-          sudo docker compose -f /opt/npmplus/compose.yaml stop npmplus anubis npmplus-caddy
+          sudo docker compose -f /opt/npmplus/compose.yaml stop npmplus npmplus-caddy
           sudo systemctl stop crowdsec-firewall-bouncer.service
           sudo systemctl mask crowdsec-firewall-bouncer.service
 
@@ -769,8 +733,6 @@ jobs:
             '' # setup wizard password
             '' # crowdsec
             n  # firewall bouncer (already covered by the first installation)
-            '' # anubis
-            '' # challenge all (safe default off)
             y  # caddy
             '' # cloudflare
             n  # host networking

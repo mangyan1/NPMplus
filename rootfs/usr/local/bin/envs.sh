@@ -176,11 +176,6 @@ export NGINX_LOAD_VHOST_TRAFFIC_STATUS_MODULE="${NGINX_LOAD_VHOST_TRAFFIC_STATUS
 export OIDC_REQUIRE_VERIFIED_EMAIL="${OIDC_REQUIRE_VERIFIED_EMAIL:-true}"
 export OIDC_DISABLE_PASSWORD="${OIDC_DISABLE_PASSWORD:-false}"
 export OIDC_SKIP_MFA="${OIDC_SKIP_MFA:-false}"
-if [ -s /data/anubis/happy.webp ] && [ -s /data/anubis/reject.webp ] && [ -s /data/anubis/pensive.webp ]; then
-    export AUTH_REQUEST_ANUBIS_USE_CUSTOM_IMAGES="${AUTH_REQUEST_ANUBIS_USE_CUSTOM_IMAGES:-true}"
-else
-    export AUTH_REQUEST_ANUBIS_USE_CUSTOM_IMAGES="${AUTH_REQUEST_ANUBIS_USE_CUSTOM_IMAGES:-false}"
-fi
 
 
 #tmp
@@ -381,7 +376,7 @@ if [ -z "$TZ" ] || [ ! -s /usr/share/zoneinfo/"$TZ" ]; then
 fi
 
 
-for env in ACME_SERVER ACME_EMAIL ACME_EAB_KID ACME_EAB_HMAC_KEY INITIAL_ADMIN_EMAIL COOKIE_SECRET NC_DOMAIN OIDC_REDIRECT_DOMAIN OIDC_ISSUER_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET AUTH_REQUEST_ANUBIS_UPSTREAM AUTH_REQUEST_TINYAUTH_UPSTREAM AUTH_REQUEST_OAUTH2PROXY_UPSTREAM AUTH_REQUEST_VOIDAUTH_UPSTREAM AUTH_REQUEST_AUTHELIA_UPSTREAM AUTH_REQUEST_AUTHENTIK_UPSTREAM; do
+for env in ACME_SERVER ACME_EMAIL ACME_EAB_KID ACME_EAB_HMAC_KEY INITIAL_ADMIN_EMAIL COOKIE_SECRET NC_DOMAIN OIDC_REDIRECT_DOMAIN OIDC_ISSUER_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET AUTH_REQUEST_TINYAUTH_UPSTREAM AUTH_REQUEST_OAUTH2PROXY_UPSTREAM AUTH_REQUEST_VOIDAUTH_UPSTREAM AUTH_REQUEST_AUTHELIA_UPSTREAM AUTH_REQUEST_AUTHENTIK_UPSTREAM; do
     if printenv "$env" | grep -q "[[:space:]]"; then
         echo "$env must not contain whitespace."
         sleep inf
@@ -792,15 +787,6 @@ elif [ "$OIDC_SKIP_MFA" = "true" ] && [ -z "$OIDC_REDIRECT_DOMAIN" ] && [ -z "$O
 fi
 
 
-if ! echo "$AUTH_REQUEST_ANUBIS_USE_CUSTOM_IMAGES" | grep -q "^true$\|^false$"; then
-    echo "AUTH_REQUEST_ANUBIS_USE_CUSTOM_IMAGES needs to be true or false."
-    sleep inf
-fi
-
-if [ -n "$AUTH_REQUEST_ANUBIS_UPSTREAM" ] && ! echo "$AUTH_REQUEST_ANUBIS_UPSTREAM" | grep -q "^https\?://\(\([^/:]\+\|\[[0-9a-fA-F:]\+\]\):[0-9]\+\|cu_[^/:]\+\|up_[0-9]\+\)$"; then
-    echo "AUTH_REQUEST_ANUBIS_UPSTREAM needs to contain the scheme, the target ip/domain/hostname and port or the scheme and the name of a cu_ or up_ upstream block but is not allowed to contain a path."
-    sleep inf
-fi
 
 if [ -n "$AUTH_REQUEST_TINYAUTH_UPSTREAM" ] && ! echo "$AUTH_REQUEST_TINYAUTH_UPSTREAM" | grep -q "^https\?://\(\([^/:]\+\|\[[0-9a-fA-F:]\+\]\):[0-9]\+\|cu_[^/:]\+\|up_[0-9]\+\)$"; then
     echo "AUTH_REQUEST_TINYAUTH_UPSTREAM needs to contain the scheme, the target ip/domain/hostname and port or the scheme and the name of a cu_ or up_ upstream block but is not allowed to contain a path."

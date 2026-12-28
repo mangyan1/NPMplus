@@ -1,7 +1,7 @@
 #!/bin/bash
 # Interactive NPMplus deployment and maintenance script (Debian 12/13 and Ubuntu 22.04+)
 # Generates a compose.yaml with only the extras you pick (crowdsec, appsec, firewall
-# bouncer, anubis, caddy), wires them together, optionally configures UFW, and starts
+# bouncer, caddy), wires them together, optionally configures UFW, and starts
 # everything. Run as root on the Linux docker host.
 #
 # deliberately only covers the common path; anything fancier -> edit the
@@ -11,7 +11,7 @@ set -euo pipefail
 
 # bump this on every meaningful change - the script compares it against the
 # copy on github at startup and tells the operator when theirs is stale
-SCRIPT_VERSION="1.86"
+SCRIPT_VERSION="1.87"
 
 DATA_DIR="/opt/npmplus"
 CROWDSEC_DIR="/opt/crowdsec"
@@ -21,7 +21,6 @@ SELF_URL="https://raw.githubusercontent.com/mangyan1/NPMplus/develop/setup-npmpl
 NPMPLUS_IMAGE_CHANNEL="ghcr.io/mangyan1/npmplus:develop"
 CADDY_IMAGE_CHANNEL="ghcr.io/mangyan1/npmplus:caddy"
 CROWDSEC_IMAGE_CHANNEL="ghcr.io/mangyan1/npmplus:crowdsec"
-ANUBIS_IMAGE_CHANNEL="ghcr.io/mangyan1/npmplus:anubis"
 DOCKER_INSTALL_URL="https://get.docker.com"
 DOCKER_INSTALL_SHA256="c9e2607b313b7a208027fa225b9d0454e72c9ff4cd0e2c5f7a9edd8eb6a890e4"
 PACKAGECLOUD_INSTALL_URL="https://packagecloud.io/install/repositories/crowdsec/crowdsec/script.deb.sh"
@@ -423,7 +422,7 @@ set_public_restart_policy() { # set_public_restart_policy POLICY
 		/^  [A-Za-z0-9_-]+:$/ {
 			service=$1
 			sub(/:$/, "", service)
-			managed=(service == "npmplus" || service == "anubis" || service == "npmplus-caddy")
+			managed=(service == "npmplus" || service == "npmplus-caddy")
 		}
 		managed && /^    restart:/ { print "    restart: " policy; next }
 		{ print }
@@ -1062,7 +1061,7 @@ run_crowdsec_doctor() (
 			fi
 			fail=1
 		fi
-		for container in npmplus npmplus-anubis npmplus-caddy; do
+		for container in npmplus npmplus-caddy; do
 			docker inspect "$container" >/dev/null 2>&1 || continue
 			if [[ "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" == "on-failure" ]]; then
 				doctor_ok "$container cannot bypass the boot gate after Docker restarts"
@@ -1394,7 +1393,7 @@ run_restore() (
 	# Restore application data from a backup produced by the daily backup cron
 	# (npmplus-backup) or by hand with the same tar layout. Restores data only:
 	# the database (all hosts/ports/IPs/certificates/access lists/settings),
-	# the CrowdSec state, and the Anubis policy. The current machine's Compose
+	# the CrowdSec state. The current machine's Compose
 	# configuration (image digests, LAN binding, admin secret, ports) is kept,
 	# so a restore works across servers: fresh install on the new machine, then
 	# restore the old data on top of it.
@@ -1500,9 +1499,8 @@ run_restore() (
 		echo "backup contains no database - nothing to restore" >&2
 		return 1
 	fi
-	local has_crowdsec=0 has_anubis_policy=0
+	local has_crowdsec=0
 	grep -qE '^opt/crowdsec/' <<<"$listing" && has_crowdsec=1
-	grep -qE '^opt/anubis\.yaml$' <<<"$listing" && has_anubis_policy=1
 	# the restore runs as root and backups are routinely scp'd through the
 	# world-writable /tmp, so the archive itself is untrusted input: plain GNU
 	# tar follows `..` members and symlink members out of any staging tree.
@@ -1511,7 +1509,7 @@ run_restore() (
 		echo "backup contains a path traversal member - refusing to extract" >&2
 		return 1
 	fi
-	if grep -qvE '^(opt/npmplus/|opt/crowdsec/|opt/anubis\.yaml$)' <<<"$listing"; then
+	if grep -qvE '^(opt/npmplus/|opt/crowdsec/)' <<<"$listing"; then
 		echo "backup contains unexpected member paths - refusing to extract" >&2
 		return 1
 	fi
@@ -1529,7 +1527,7 @@ import sys
 import tarfile
 
 def allowed(name):
-    return name in ("opt/npmplus", "opt/crowdsec", "opt/anubis.yaml") or name.startswith(("opt/npmplus/", "opt/crowdsec/"))
+    return name in ("opt/npmplus", "opt/crowdsec") or name.startswith(("opt/npmplus/", "opt/crowdsec/"))
 
 try:
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
@@ -1581,7 +1579,6 @@ PYTHON
 
 	say "restore $source onto this installation"
 	[[ "$has_crowdsec" == 1 ]] && echo "  - CrowdSec state (decisions, alerts, keys)"
-	[[ "$has_anubis_policy" == 1 ]] && echo "  - Anubis policy"
 	echo "  - the NPMplus database: every proxy host, port, IP, access list, certificate and setting"
 	echo "  - the current Compose configuration and this machine's admin secret are kept"
 	echo
@@ -1599,7 +1596,6 @@ PYTHON
 	mkdir -m 700 "$extract"
 	local -a extract_members=(opt/npmplus)
 	[[ "$has_crowdsec" == 1 ]] && extract_members+=(opt/crowdsec)
-	[[ "$has_anubis_policy" == 1 ]] && extract_members+=(opt/anubis.yaml)
 	if ! tar -xzf "$source" -C "$extract" "${extract_members[@]}"; then
 		rm -rf "$extract"
 		echo "extraction failed - nothing was changed" >&2
@@ -1625,7 +1621,6 @@ PYTHON
 					rm -rf -- "${CROWDSEC_DIR:?}"
 					cp -a "$staging/crowdsec" "$CROWDSEC_DIR" || return 1
 				fi
-				[[ ! -f "$staging/anubis.yaml" ]] || cp -a "$staging/anubis.yaml" /opt/anubis.yaml || return 1
 				if [[ -f "$staging/firewall-bouncer.yaml" ]]; then
 					cp -a "$staging/firewall-bouncer.yaml" /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml || return 1
 					systemctl restart crowdsec-firewall-bouncer || true
@@ -1647,7 +1642,6 @@ PYTHON
 		[[ ! -e "$DATA_DIR/$item" ]] || cp -a "$DATA_DIR/$item" "$staging/data/$item"
 	done
 	[[ ! -d "$CROWDSEC_DIR" ]] || cp -a "$CROWDSEC_DIR" "$staging/crowdsec"
-	[[ ! -f /opt/anubis.yaml ]] || cp -a /opt/anubis.yaml "$staging/anubis.yaml"
 	[[ ! -f /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml ]] || cp -a /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml "$staging/firewall-bouncer.yaml"
 	restore_started=true
 
@@ -1710,13 +1704,6 @@ PYTHON
 			fi
 		else
 			echo "note: backup contains CrowdSec but this install does not run it - skipped" >&2
-		fi
-	fi
-	if [[ "$has_anubis_policy" == 1 && -f "$extract/opt/anubis.yaml" ]]; then
-		if grep -q "npmplus-anubis" "$COMPOSE_FILE" 2>/dev/null; then
-			cp -a "$extract/opt/anubis.yaml" /opt/anubis.yaml
-		else
-			echo "note: backup contains an Anubis policy but this install does not run Anubis - skipped" >&2
 		fi
 	fi
 
@@ -1842,7 +1829,7 @@ run_backup() (
 	fi
 	say "backup created"
 	echo "  archive: $newest ($(du -h "$newest" | cut -f1))"
-	echo "  it contains the database, certificates, access lists, CrowdSec state, and the Anubis policy"
+	echo "  it contains the database, certificates, access lists, and CrowdSec state"
 	echo
 	echo "  to move it to another machine (SSH only - the archive holds your private keys):"
 	echo "    sudo scp \"$newest\" user@NEW-MACHINE:/tmp/"
@@ -1869,10 +1856,6 @@ Options:
   --update                  safely update with snapshot and rollback
   --update --enable-appsec  enable AppSec during a safe update
   --update --enable-crs     enable AppSec and CRS observation during a safe update
-  --update --enable-anubis-catchall
-                            make anubis challenge everything its policy does not
-                            match on the next policy refresh (breaks non-browser
-                            clients on anubis-protected hosts)
   --update --enable-strict-boot
                             keep public ports closed until CrowdSec is enforcing
   --update --enable-cloudflare-origin-lock
@@ -1999,7 +1982,6 @@ esac
 # flags are carried through the transactional safe-update wrapper via env.
 ENABLE_APPSEC_ON_UPDATE="${NPMPLUS_ENABLE_APPSEC_ON_UPDATE:-false}"
 ENABLE_CRS_ON_UPDATE="${NPMPLUS_ENABLE_CRS_ON_UPDATE:-false}"
-ENABLE_ANUBIS_CATCHALL_ON_UPDATE="${NPMPLUS_ENABLE_ANUBIS_CATCHALL_ON_UPDATE:-false}"
 ENABLE_STRICT_BOOT_ON_UPDATE="${NPMPLUS_ENABLE_STRICT_BOOT_ON_UPDATE:-false}"
 ENABLE_CF_ORIGIN_LOCK_ON_UPDATE="${NPMPLUS_ENABLE_CF_ORIGIN_LOCK_ON_UPDATE:-false}"
 if [[ "${1:-}" == "--update" ]]; then
@@ -2007,7 +1989,6 @@ if [[ "${1:-}" == "--update" ]]; then
 		case "$update_option" in
 			--enable-appsec) ENABLE_APPSEC_ON_UPDATE="true" ;;
 			--enable-crs) ENABLE_CRS_ON_UPDATE="true"; ENABLE_APPSEC_ON_UPDATE="true" ;;
-			--enable-anubis-catchall) ENABLE_ANUBIS_CATCHALL_ON_UPDATE="true" ;;
 			--enable-strict-boot) ENABLE_STRICT_BOOT_ON_UPDATE="true" ;;
 			--enable-cloudflare-origin-lock) ENABLE_CF_ORIGIN_LOCK_ON_UPDATE="true" ;;
 			*) echo "unknown update option: $update_option" >&2; exit 1 ;;
@@ -2054,17 +2035,17 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 		docker compose -f "$COMPOSE_FILE" down --remove-orphans || true
 	elif command -v docker >/dev/null; then
 		say "no usable compose file - removing stray containers by name"
-		for c in npmplus crowdsec npmplus-anubis npmplus-caddy; do
+		for c in npmplus crowdsec npmplus-caddy; do
 			docker rm -f "$c" >/dev/null 2>&1 || true
 		done
 	fi
 
 	say "removing NPMplus data and tooling"
-	rm -rf -- "$DATA_DIR" "$CROWDSEC_DIR" /opt/anubis-data /opt/anubis.yaml
+	rm -rf -- "$DATA_DIR" "$CROWDSEC_DIR"
 	rm -f /etc/cron.d/npmplus-safe-update /etc/cron.d/npmplus-backup \
-		/etc/cron.d/npmplus-crowdsec-heal /etc/cron.d/npmplus-watchdog /etc/cron.d/anubis-honeypot /etc/cron.d/npmplus-collect-enforcement /etc/cron.d/npmplus-collect-anubis
-	rm -f /usr/local/bin/npmplus-collect-anubis /usr/local/bin/npmplus-collect-enforcement /usr/local/bin/npmplus-safe-update /usr/local/bin/npmplus-backup \
-		/usr/local/bin/npmplus-crowdsec-heal /usr/local/bin/npmplus-watchdog /usr/local/bin/anubis-honeypot-ban \
+		/etc/cron.d/npmplus-crowdsec-heal /etc/cron.d/npmplus-watchdog /etc/cron.d/npmplus-collect-enforcement
+	rm -f /usr/local/bin/npmplus-collect-enforcement /usr/local/bin/npmplus-safe-update /usr/local/bin/npmplus-backup \
+		/usr/local/bin/npmplus-crowdsec-heal /usr/local/bin/npmplus-watchdog \
 		/usr/local/sbin/npmplus-wait-for-dns /usr/local/sbin/npmplus-wait-for-crowdsec-lapi \
 		/usr/local/sbin/npmplus-start-protected /usr/local/sbin/npmplus-cloudflare-origin-lock \
 		/usr/local/sbin/npmplus-boot-guard
@@ -2582,7 +2563,7 @@ if [[ "${WATCHDOG_REQUESTED:-}" == 1 ]]; then
 	exit $?
 fi
 
-harden_auxiliary_service() { # harden_auxiliary_service <service> <crowdsec|anubis|caddy>
+harden_auxiliary_service() { # harden_auxiliary_service <service> <crowdsec|caddy>
 	local service="$1" kind="$2" tmp
 	# Installer-managed services get a complete, tested profile. If an operator
 	# already supplied any custom hardening keys, preserve their policy instead of
@@ -2622,11 +2603,9 @@ harden_auxiliary_service() { # harden_auxiliary_service <service> <crowdsec|anub
 			print "      - no-new-privileges=true"
 			print "    tmpfs:"
 			if (kind == "crowdsec") print "      - /tmp:rw,noexec,nosuid,nodev,size=64m"
-			else if (kind == "anubis") print "      - /tmp:rw,noexec,nosuid,nodev,size=32m"
 			else print "      - /tmp:rw,noexec,nosuid,nodev,size=16m"
 			print "    healthcheck:"
 			if (kind == "crowdsec") print "      test: [\"CMD-SHELL\", \"" logtest "\"]"
-			else if (kind == "anubis") print "      test: [\"CMD\", \"/ko-app/anubis\", \"-healthcheck\"]"
 			else print "      test: [\"CMD\", \"nc\", \"-z\", \"127.0.0.1\", \"80\"]"
 			print "      interval: 30s"
 			if (kind == "caddy") print "      timeout: 5s"
@@ -2634,7 +2613,6 @@ harden_auxiliary_service() { # harden_auxiliary_service <service> <crowdsec|anub
 			if (kind == "caddy") print "      retries: 3"
 			else print "      retries: 5"
 			if (kind == "crowdsec") print "      start_period: 120s"
-			else if (kind == "anubis") print "      start_period: 30s"
 			else print "      start_period: 10s"
 			print "    # NPMPLUS_AUX_HARDENING_END"
 			inserted=1
@@ -3719,126 +3697,6 @@ EOF
 	systemctl stop npmplus-crs-control.service
 }
 
-# The official Anubis image is non-root. A root-owned bind mount lets it read
-# the policy but makes the bbolt database and honeypot log unwritable, which
-# sends the container into a restart loop. Discover the numeric image user so
-# this keeps working if Anubis changes it in a later release.
-ANUBIS_DATA_REPAIRED="false"
-prepare_anubis_data() { # prepare_anubis_data <image-ref>
-	local image_ref="$1" image_user uid gid honeypot_log
-	image_user=$(docker image inspect --format '{{.Config.User}}' "$image_ref" 2>/dev/null || true)
-	case "$image_user" in
-		[0-9]*:[0-9]*) uid=${image_user%%:*}; gid=${image_user#*:} ;;
-		[0-9]*) uid=$image_user; gid=$image_user ;;
-		*)
-			echo "cannot determine the numeric Anubis image user for $image_ref" >&2
-			return 1
-			;;
-	esac
-	install -d -m 0750 -o "$uid" -g "$gid" /opt/anubis-data /opt/anubis-data/anubis
-	honeypot_log=/opt/anubis-data/anubis/honeypot.addrs
-	# Docker creates a directory when the source of a file bind mount does not
-	# exist. Repair that exact empty placeholder, but refuse to discard anything.
-	if [[ -d "$honeypot_log" ]]; then
-		rmdir -- "$honeypot_log" || {
-			echo "cannot replace non-empty Anubis honeypot path: $honeypot_log" >&2
-			return 1
-		}
-		ANUBIS_DATA_REPAIRED="true"
-	fi
-	if [[ -e "$honeypot_log" && ! -f "$honeypot_log" ]]; then
-		echo "Anubis honeypot path is not a regular file: $honeypot_log" >&2
-		return 1
-	fi
-	if [[ ! -e "$honeypot_log" ]]; then
-		install -m 0640 -o "$uid" -g "$gid" /dev/null "$honeypot_log"
-		ANUBIS_DATA_REPAIRED="true"
-	else
-		chown "$uid:$gid" "$honeypot_log"
-		chmod 0640 "$honeypot_log"
-	fi
-	chown -R "$uid:$gid" /opt/anubis-data
-}
-
-ANUBIS_MOUNT_MIGRATED="false"
-migrate_anubis_honeypot_mount() {
-	local old_mount new_mount tmp backup
-	old_mount='/opt/anubis-data/anubis/honeypot.addrs:/data/anubis/honeypot.addrs:ro'
-	new_mount='/opt/anubis-data/anubis:/run/npmplus-anubis:ro'
-	grep -Fq "$old_mount" "$COMPOSE_FILE" || return 0
-
-	tmp=$(mktemp "${COMPOSE_FILE}.honeypot.XXXXXX")
-	cp -a "$COMPOSE_FILE" "$tmp"
-	sed -i "s|$old_mount|$new_mount|" "$tmp"
-	if ! grep -q 'ANUBIS_HONEYPOT_LOG_FILE=' "$tmp"; then
-		sed -i '/AUTH_REQUEST_ANUBIS_UPSTREAM=/a\      - "ANUBIS_HONEYPOT_LOG_FILE=/run/npmplus-anubis/honeypot.addrs"' "$tmp"
-	fi
-	if ! docker compose -f "$tmp" config --quiet; then
-		rm -f -- "$tmp"
-		echo "refusing invalid Anubis honeypot mount migration" >&2
-		return 1
-	fi
-	backup="${COMPOSE_FILE}.bak.honeypot-mount-v1.23"
-	[[ -e "$backup" ]] || cp -a "$COMPOSE_FILE" "$backup"
-	chmod 600 "$tmp"
-	mv -f -- "$tmp" "$COMPOSE_FILE"
-	ANUBIS_MOUNT_MIGRATED="true"
-	say "repaired legacy Anubis honeypot mount"
-}
-
-read_anubis_image_metadata() { # derive the matching policy from the pinned image
-	local version revision
-	version=$(docker image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')
-	revision=$(docker image inspect "$1" --format '{{index .Config.Labels "io.npmplus.upstream.revision"}}')
-	[[ "$version" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)-mangyan1\.security\.[0-9]+$ ]] || {
-		echo "pinned Anubis image has invalid release metadata: $version" >&2
-		return 1
-	}
-	ANUBIS_VERSION=${BASH_REMATCH[1]}
-	[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || {
-		echo "pinned Anubis image has invalid upstream source metadata" >&2
-		return 1
-	}
-	ANUBIS_SOURCE_REVISION="$revision"
-}
-
-# fetch the bot policy for a given anubis release and adapt it for the auth_request
-# integration; refuses to deploy if upstream changed the policy format
-anubis_policy() { # anubis_policy <version> [challenge_all] [source_commit]
-	local source_path="refs/tags/$1"
-	[[ -z "${3:-}" ]] || source_path="$3"
-	fetch "https://raw.githubusercontent.com/TecharoHQ/anubis/$source_path/data/botPolicies.yaml" -o /opt/anubis.yaml
-	# auth_request needs 401/403 instead of anubis' scraper-friendly 200s
-	sed -E -i 's/^([[:space:]]*CHALLENGE:)[[:space:]]*.*/\1 401/; s/^([[:space:]]*DENY:)[[:space:]]*.*/\1 403/' /opt/anubis.yaml
-	# the docs advise against the memory store in production; bbolt survives restarts
-	sed -E -i 's/^([[:space:]]*backend:)[[:space:]]*memory$/\1 bbolt/; s/^([[:space:]]*parameters:)[[:space:]]*\{\}$/\1\n      path: \/data\/anubis.bdb/' /opt/anubis.yaml
-	# log honeypot-caught IPs so the crowdsec bridge can ban them
-	sed -E -i 's/^([[:space:]]*implementation:)[[:space:]]*naive$/\1 naive\n  ip_log_file: \/data\/anubis\/honeypot.addrs/' /opt/anubis.yaml
-	if [[ "${2:-}" == "y" ]]; then
-		# challenge everything no other rule matched; appended as the last bot rule,
-		# so known-good crawlers and allowlisted paths still pass first
-		awk '
-			/^bots:/ {inb=1}
-			inb && !done && /^[A-Za-z]/ && !/^bots:/ {
-				print "  # challenge everything that no other rule matched"
-				print "  - name: everything-else"
-				print "    user_agent_regex: \".*\""
-				print "    action: CHALLENGE"
-				print ""
-				done=1
-			}
-			{print}
-		' /opt/anubis.yaml >/opt/anubis.yaml.tmp && mv /opt/anubis.yaml.tmp /opt/anubis.yaml
-	fi
-	# a changed upstream format must fail loudly, not silently drop the protection
-	grep -q "CHALLENGE: 401" /opt/anubis.yaml || { echo "anubis policy $1: status code sed did not apply - upstream format changed" >&2; exit 1; }
-	grep -q "DENY: 403" /opt/anubis.yaml || { echo "anubis policy $1: deny code sed did not apply - upstream format changed" >&2; exit 1; }
-	grep -q "backend: bbolt" /opt/anubis.yaml || { echo "anubis policy $1: store sed did not apply - upstream format changed" >&2; exit 1; }
-	grep -q "ip_log_file:" /opt/anubis.yaml || { echo "anubis policy $1: honeypot sed did not apply - upstream format changed" >&2; exit 1; }
-	[[ "${2:-}" != "y" ]] || grep -q "name: everything-else" /opt/anubis.yaml || { echo "anubis policy $1: catchall rule did not apply - upstream format changed" >&2; exit 1; }
-}
-
-
 # a native crowdsec daemon binds 127.0.0.1:8080 before the container's
 # publish can and then rejects every key this stack registers - the
 # debian-packaged firewall bouncer pulls it in via Recommends. sweep it
@@ -3949,7 +3807,7 @@ if [[ -s "$DATA_DIR/setup-npmplus.sh" ]]; then
 	chmod 700 "$DATA_DIR/setup-npmplus.sh"
 	write_root_file /usr/local/bin/npmplus-safe-update 700 <<'EOF'
 #!/bin/bash
-# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=10
+# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11
 # monthly npmplus update with a safety net: snapshots the running state,
 # runs the update, health-checks it, and reverts to the snapshot on failure
 set -euo pipefail
@@ -3975,6 +3833,47 @@ log() {
 	message="$(date '+%F %T') $*"
 	printf '%s\n' "$message" || true
 	[[ -z "${DIAGNOSTICS:-}" ]] || printf '%s\n' "$message" >>"$DIAGNOSTICS/progress.log" || true
+}
+
+retire_anubis() {
+	# Anubis is retired (CrowdSec Bot Detection is the bot defense): remove any
+	# legacy service, container, crons and data so an update never deploys it
+	# again. Idempotent - a silent no-op on installs that never ran it.
+	local tmp
+	if docker inspect npmplus-anubis >/dev/null 2>&1; then
+		log "retiring Anubis: removing the npmplus-anubis container"
+		docker rm -f npmplus-anubis >/dev/null || return 1
+	fi
+	if [[ -f "$COMPOSE_FILE" ]]; then
+		tmp=$(mktemp "${COMPOSE_FILE}.retire.XXXXXX")
+		awk '
+			$0 == "  anubis:" { inservice=1; next }
+			inservice && $0 ~ /^  [^ ]/ { inservice=0 }
+			inservice { next }
+			/AUTH_REQUEST_ANUBIS_UPSTREAM=/ { next }
+			/ANUBIS_HONEYPOT_LOG_FILE=/ { next }
+			/\/opt\/anubis-data/ { next }
+			{ print }
+		' "$COMPOSE_FILE" >"$tmp"
+		if ! cmp -s "$tmp" "$COMPOSE_FILE"; then
+			if docker compose -f "$tmp" config --quiet >/dev/null 2>&1; then
+				chmod --reference="$COMPOSE_FILE" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+				mv -f -- "$tmp" "$COMPOSE_FILE"
+				log "retiring Anubis: removed the anubis service and its mounts from Compose"
+			else
+				rm -f -- "$tmp"
+				log "Anubis removal produced an invalid Compose file - refusing to continue"
+				return 1
+			fi
+		else
+			rm -f -- "$tmp"
+		fi
+	fi
+	rm -f /etc/cron.d/anubis-honeypot /etc/cron.d/npmplus-collect-anubis
+	rm -f /usr/local/bin/anubis-honeypot-ban /usr/local/bin/npmplus-collect-anubis
+	rm -rf /opt/anubis-data
+	rm -f /opt/anubis.yaml
+	return 0
 }
 
 # Updates, backups and manual maintenance must not race over sqlite/config files.
@@ -4119,12 +4018,7 @@ revert() {
 	elif [[ -s "$BACKUP/crowdsec-bouncer.conf" ]]; then
 		restore_file "$BACKUP/crowdsec-bouncer.conf" /opt/npmplus/crowdsec/crowdsec.conf || return 1
 	fi
-	if [[ -s "$BACKUP/anubis.yaml" ]]; then
-		restore_file "$BACKUP/anubis.yaml" /opt/anubis.yaml || return 1
-	else
-		rm -f /opt/anubis.yaml || return 1
-	fi
-	for path in crowdsec anubis-data; do
+	for path in crowdsec; do
 		if [[ -d "$BACKUP/$path" ]]; then
 			rm -rf -- "/opt/${path:?}" || return 1
 			cp -a "$BACKUP/$path" "/opt/$path" || return 1
@@ -4137,7 +4031,7 @@ revert() {
 	fi
 	# Atomic replacement also protects a wrapper still executing this old inode.
 	restore_file "$BACKUP/setup-npmplus.sh" "$SETUP" || return 1
-	for helper in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-watchdog npmplus-collect-enforcement npmplus-collect-anubis; do
+	for helper in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-watchdog npmplus-collect-enforcement; do
 		if [[ -s "$BACKUP/$helper" ]]; then
 			restore_file "$BACKUP/$helper" "/usr/local/bin/$helper" || return 1
 		else
@@ -4300,6 +4194,10 @@ if [[ "${NPMPLUS_WATCHDOG_REVERT:-}" == 1 ]]; then
 	exit 1
 fi
 
+# Anubis is retired: clear any legacy service, container, crons and data before
+# the snapshot so rollback never resurrects it and preflight never gates on it.
+retire_anubis
+
 log "preflight: checking the running stack before touching the previous snapshot"
 
 # Never update a stack that is already incomplete; it would produce an unsafe
@@ -4351,11 +4249,8 @@ cp -a "$COMPOSE_FILE" "$BACKUP/compose.yaml"
 if [[ -e /opt/npmplus/crowdsec/crowdsec.conf ]]; then
 	cp -a /opt/npmplus/crowdsec/crowdsec.conf "$BACKUP/crowdsec-bouncer.conf"
 fi
-if [[ -e /opt/anubis.yaml ]]; then
-	cp -a /opt/anubis.yaml "$BACKUP/anubis.yaml"
-fi
 cp -a "$SETUP" "$BACKUP/setup-npmplus.sh"
-for f in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-watchdog npmplus-collect-enforcement npmplus-collect-anubis; do
+for f in npmplus-safe-update npmplus-backup npmplus-crowdsec-heal npmplus-watchdog npmplus-collect-enforcement; do
 	rm -f "$BACKUP/$f" "$BACKUP/cron-$f"
 	if [[ -e "/usr/local/bin/$f" ]]; then
 		cp -a "/usr/local/bin/$f" "$BACKUP/$f"
@@ -4427,11 +4322,11 @@ if [[ -f /opt/npmplus/npmplus/database.sqlite ]]; then
 	rm -f /opt/npmplus/npmplus/database.pre-update.sqlite
 fi
 
-# CrowdSec sqlite/WAL and Anubis bbolt copies must be made while their writers
-# are stopped. The brief stop occurs before any image changes and each service
-# is restarted immediately after its snapshot.
-rm -rf "$BACKUP/crowdsec" "$BACKUP/anubis-data"
-for spec in "crowdsec:/opt/crowdsec:crowdsec" "anubis:/opt/anubis-data:anubis-data"; do
+# CrowdSec sqlite/WAL copies must be made while their writer is stopped.
+# The brief stop occurs before any image changes and the service is
+# restarted immediately after its snapshot.
+rm -rf "$BACKUP/crowdsec"
+for spec in "crowdsec:/opt/crowdsec:crowdsec"; do
 	IFS=: read -r svc source name <<<"$spec"
 	if docker compose -f "$COMPOSE_FILE" config --services | grep -qx "$svc" && [[ -d "$source" ]]; then
 		stopped_svc="$svc"
@@ -4547,7 +4442,7 @@ say "installing daily data backup (keeps the last 7)"
 write_root_file /usr/local/bin/npmplus-backup 755 <<'EOF'
 #!/bin/bash
 # daily npmplus backup. the tar contains the data dir (database, certs, htpasswd
-# files), consistent SQLite snapshots, the crowdsec dir and the anubis policy.
+# files), consistent SQLite snapshots, and the crowdsec dir.
 # Restore through setup-npmplus.sh --restore so both snapshots replace the live
 # database names before services restart and CrowdSec credentials are healed.
 set -euo pipefail
@@ -4620,7 +4515,6 @@ NODE
 	files+=(opt/crowdsec)
 	snapshot_args=(-C "$snapshot" opt/crowdsec/data/crowdsec.backup.db)
 fi
-[[ -f /opt/anubis.yaml ]] && files+=(opt/anubis.yaml)
 ts=$(date +%F-%H%M%S)
 out="$BACKUP_DIR/npmplus-$ts.tar.gz"
 [[ ! -e "$out" ]] || { log "backup FAILED (archive already exists; retry next second)"; exit 1; }
@@ -4847,116 +4741,6 @@ write_root_file /etc/cron.d/npmplus-watchdog 644 <<'EOF'
 EOF
 touch /var/log/npmplus-watchdog.log && chmod 640 /var/log/npmplus-watchdog.log
 mkdir -p /var/lib/npmplus-watchdog && chmod 700 /var/lib/npmplus-watchdog
-
-# honeypot -> crowdsec bridge: installed here (not just at fresh setup) so
-# improvements like a longer ban duration reach existing installs on --update
-if grep -q "container_name: crowdsec" "$COMPOSE_FILE" && grep -q "container_name: npmplus-anubis" "$COMPOSE_FILE"; then
-	say "installing honeypot -> crowdsec auto-ban (every 5 min via cron)"
-	write_root_file /usr/local/bin/anubis-honeypot-ban 755 <<'EOF'
-#!/bin/bash
-# Ban addresses recorded by the honeypot policy. Keep failed entries pending;
-# a readable log alone does not prove that CrowdSec accepted the bans.
-set -euo pipefail
-export LC_ALL=C
-LOG=/opt/anubis-data/anubis/honeypot.addrs
-STATE=/opt/anubis-data/anubis-honeypot.pos
-PREFIX=/opt/anubis-data/anubis-honeypot.prefix
-STATUS=/opt/anubis-data/anubis/honeypot-bridge.json
-JOURNAL=/opt/anubis-data/anubis/honeypot-attempts.log
-exec 9>/run/lock/anubis-honeypot-ban.lock
-flock -n 9 || exit 0
-applied=0 failed=0 invalid=0 pending=0 state=waiting
-record_attempt() {
-	printf '%s %s %s %s\n' "$(date +%s%3N)" "$1" "$2" "$(cat /proc/sys/kernel/random/uuid)" >>"$JOURNAL"
-	chmod 644 "$JOURNAL"
-}
-# Invoked by the EXIT trap below.
-# shellcheck disable=SC2329
-publish_status() {
-	local result=$? tmp
-	trap - EXIT
-	[[ -d "$(dirname "$STATUS")" ]] || return "$result"
-	if [[ -f "$JOURNAL" ]]; then
-		tmp=$(mktemp "${JOURNAL}.XXXXXX")
-		tail -n 2000 "$JOURNAL" >"$tmp"
-		chmod 644 "$tmp"
-		mv -f -- "$tmp" "$JOURNAL"
-	fi
-	[[ "$result" == 0 ]] || state=failed
-	tmp=$(mktemp "${STATUS}.XXXXXX") || return "$result"
-	printf '{"checked_at":%s,"status":"%s","applied":%s,"failed":%s,"invalid":%s,"pending_bytes":%s}\n' \
-		"$(date +%s)000" "$state" "$applied" "$failed" "$invalid" "$pending" >"$tmp"
-	chmod 644 "$tmp"
-	mv -f -- "$tmp" "$STATUS"
-	return "$result"
-}
-trap publish_status EXIT
-[ -s "$LOG" ] || exit 0
-[[ "$(stat -c %s "$LOG")" -le 524288 ]] || exit 1
-pos=$(cat "$STATE" 2>/dev/null || echo 0)
-[[ "$pos" =~ ^[0-9]{1,12}$ ]] || exit 1
-pos=$((10#$pos))
-batch=$(mktemp "${STATE}.batch.XXXXXX")
-# Process an immutable bounded snapshot. A fingerprint catches truncate/regrow
-# cycles that a size-only cursor would miss. Replays are safer than lost bans.
-head -c 524288 "$LOG" >"$batch"
-size=$(stat -c %s "$batch")
-[ "$pos" -gt "$size" ] && pos=0
-if [[ -s "$PREFIX" ]] && [[ "$(head -c "$pos" "$batch" | sha256sum | cut -d' ' -f1)" != "$(cat "$PREFIX")" ]]; then
-	pos=0
-fi
-state=idle
-pending=$((size - pos))
-while IFS= read -r ip; do
-	case "$ip" in
-		''|*[!0-9a-fA-F.:]*) invalid=$((invalid + 1)) ;;
-		*)
-			if ! docker exec crowdsec cscli decisions add --ip "$ip" --duration 7d --reason anubis-honeypot >/dev/null 2>&1; then
-				failed=$((failed + 1))
-				record_attempt failed "$ip" || true
-				break
-			fi
-			applied=$((applied + 1))
-			record_attempt accepted "$ip" || true
-			;;
-	esac
-	pos=$((pos + ${#ip} + 1))
-done < <(tail -c +$((pos + 1)) "$batch")
-pending=$((size - pos))
-tmp=$(mktemp "${PREFIX}.XXXXXX")
-head -c "$pos" "$batch" | sha256sum | cut -d' ' -f1 >"$tmp"
-mv -f -- "$tmp" "$PREFIX"
-rm -f -- "$batch"
-tmp=$(mktemp "${STATE}.XXXXXX")
-printf '%s\n' "$pos" >"$tmp"
-mv -f -- "$tmp" "$STATE"
-[[ "$applied" == 0 && "$invalid" == 0 ]] || state=applied
-[[ "$failed" == 0 ]] || exit 1
-EOF
-	printf '*/5 * * * * root /usr/local/bin/anubis-honeypot-ban\n' >/etc/cron.d/anubis-honeypot
-	chmod 644 /etc/cron.d/anubis-honeypot
-fi
-if grep -q "container_name: npmplus-anubis" "$COMPOSE_FILE"; then
-	write_root_file /usr/local/bin/npmplus-collect-anubis 755 <<'EOF'
-#!/bin/bash
-# Read the private container metrics listener without publishing port 9090.
-set -euo pipefail
-exec 9>/run/lock/npmplus-collect-anubis.lock
-flock -n 9 || exit 0
-directory=/opt/anubis-data/anubis
-[[ -d "$directory" ]] || exit 0
-address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{"\n"}}{{end}}' npmplus-anubis | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && !found { print; found=1 }')
-[[ "$address" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-tmp=$(mktemp "$directory/anubis-metrics.XXXXXX")
-trap 'rm -f -- "$tmp"' EXIT
-curl --noproxy '*' --fail --silent --show-error --max-time 5 --max-filesize 524288 "http://$address:9090/metrics" | head -c 524289 >"$tmp"
-[[ "$(stat -c %s "$tmp")" -le 524288 ]] || exit 1
-chmod 644 "$tmp"
-mv -f -- "$tmp" "$directory/anubis-metrics.prom"
-EOF
-	printf '* * * * * root /usr/local/bin/npmplus-collect-anubis\n' >/etc/cron.d/npmplus-collect-anubis
-	chmod 644 /etc/cron.d/npmplus-collect-anubis
-fi
 }
 
 # --- dependencies (debian/ubuntu) ------------------------------------------------
@@ -5082,10 +4866,6 @@ if [[ "${1:-}" == "--update" ]]; then
 		echo "cannot enable AppSec because this installation has no CrowdSec service" >&2
 		exit 1
 	fi
-	if [[ "$ENABLE_ANUBIS_CATCHALL_ON_UPDATE" == "true" ]] && ! grep -q "npmplus-anubis" "$COMPOSE_FILE"; then
-		echo "cannot enable the anubis catch-all because this installation has no anubis service" >&2
-		exit 1
-	fi
 	if [[ "$ENABLE_STRICT_BOOT_ON_UPDATE" == "true" ]] && [[ ! -f /var/lib/npmplus/installed-firewall-bouncer ]]; then
 		echo "cannot enable strict boot protection without the installer-managed firewall bouncer" >&2
 		exit 1
@@ -5126,47 +4906,8 @@ if [[ "${1:-}" == "--update" ]]; then
 		# overwrite themselves in place during a nested tooling refresh. Replace
 		# them before delegation; this also repairs a missing execute bit.
 		if [[ ! -x /usr/local/bin/npmplus-safe-update ]] || \
-			! grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=10' /usr/local/bin/npmplus-safe-update; then
+			! grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11' /usr/local/bin/npmplus-safe-update; then
 			install_host_tooling
-		fi
-		# Repair the v1.6 root-owned Anubis bind mount before the wrapper checks
-		# that every service is healthy. Restart only an already crash-looping
-		# container; an intentionally stopped service remains stopped.
-		if docker inspect npmplus-anubis >/dev/null 2>&1; then
-			ANUBIS_CURRENT_IMAGE=$(docker inspect --format '{{.Config.Image}}' npmplus-anubis)
-			prepare_anubis_data "$ANUBIS_CURRENT_IMAGE"
-			migrate_anubis_honeypot_mount
-			if [[ "$ANUBIS_DATA_REPAIRED" == "true" ]] || \
-				[[ "$(docker inspect --format '{{.State.Restarting}}' npmplus-anubis)" == "true" ]]; then
-				docker restart npmplus-anubis >/dev/null
-			fi
-		fi
-		# The old nested file mount can leave npmplus unable to start. Once its
-		# compose entry is migrated, recreate only that container before the safe
-		# updater evaluates the healthy baseline. Also recover a stopped container
-		# when an operator already applied the corrected mount by hand.
-		npmplus_mount_needs_recreate="$ANUBIS_MOUNT_MIGRATED"
-		if [[ "$npmplus_mount_needs_recreate" != "true" ]] && \
-			grep -Fq '/opt/anubis-data/anubis:/run/npmplus-anubis:ro' "$COMPOSE_FILE" && \
-			docker inspect npmplus >/dev/null 2>&1 && \
-			[[ "$(docker inspect --format '{{.State.Running}}' npmplus)" != "true" ]]; then
-			npmplus_mount_needs_recreate="true"
-		fi
-		if [[ "$npmplus_mount_needs_recreate" == "true" ]]; then
-			docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate npmplus
-			mount_repaired=false
-			for _ in $(seq 1 180); do
-				if [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' npmplus)" == "healthy" ]]; then
-					mount_repaired=true
-					break
-				fi
-				sleep 1
-			done
-			if [[ "$mount_repaired" != "true" ]]; then
-				docker logs --tail 100 npmplus >&2 || true
-				echo "npmplus did not become healthy after the Anubis mount repair" >&2
-				exit 1
-			fi
 		fi
 		# Docker can snapshot an empty host resolv.conf into this host-networked
 		# container during boot. Its nginx retry cannot see the host file recover
@@ -5195,7 +4936,6 @@ if [[ "${1:-}" == "--update" ]]; then
 		chmod 700 "$candidate"
 		NPMPLUS_ENABLE_APPSEC_ON_UPDATE="$ENABLE_APPSEC_ON_UPDATE" \
 			NPMPLUS_ENABLE_CRS_ON_UPDATE="$ENABLE_CRS_ON_UPDATE" \
-			NPMPLUS_ENABLE_ANUBIS_CATCHALL_ON_UPDATE="$ENABLE_ANUBIS_CATCHALL_ON_UPDATE" \
 			NPMPLUS_ENABLE_STRICT_BOOT_ON_UPDATE="$ENABLE_STRICT_BOOT_ON_UPDATE" \
 			NPMPLUS_ENABLE_CF_ORIGIN_LOCK_ON_UPDATE="$ENABLE_CF_ORIGIN_LOCK_ON_UPDATE" \
 			NPMPLUS_SETUP_CANDIDATE="$candidate" exec /usr/local/bin/npmplus-safe-update
@@ -5232,21 +4972,7 @@ if [[ "${1:-}" == "--update" ]]; then
 	# improvements reach existing installs, not just fresh ones
 	install_host_tooling
 	repair_admin_lan_proxy
-	# Resolve the scanned fork image first, then fetch its exact upstream policy.
-	if grep -q "npmplus-anubis" "$COMPOSE_FILE"; then
-		ANUBIS_IMAGE=$(pin_image "$ANUBIS_IMAGE_CHANNEL")
-		read_anubis_image_metadata "$ANUBIS_IMAGE"
-		set_compose_service_image anubis "$ANUBIS_IMAGE"
-		# keep the catchall choice from the existing policy unless explicitly
-		# requested for this update
-		CATCHALL="n"
-		grep -q "name: everything-else" /opt/anubis.yaml 2>/dev/null && CATCHALL="y"
-		[[ "$ENABLE_ANUBIS_CATCHALL_ON_UPDATE" != "true" ]] || CATCHALL="y"
-		say "anubis -> $ANUBIS_VERSION (policy refreshed)"
-		anubis_policy "$ANUBIS_VERSION" "$CATCHALL" "$ANUBIS_SOURCE_REVISION"
-	fi
 	grep -q "container_name: crowdsec" "$COMPOSE_FILE" && harden_auxiliary_service crowdsec crowdsec
-	grep -q "container_name: npmplus-anubis" "$COMPOSE_FILE" && harden_auxiliary_service anubis anubis
 	grep -q "container_name: npmplus-caddy" "$COMPOSE_FILE" && harden_auxiliary_service npmplus-caddy caddy
 	sed -i 's/no-new-privileges:true/no-new-privileges=true/g' "$COMPOSE_FILE"
 	if [[ -f /var/lib/npmplus/strict-boot-protection || "$ENABLE_STRICT_BOOT_ON_UPDATE" == "true" ]]; then
@@ -5367,14 +5093,6 @@ if [[ "$USE_CROWDSEC" == "y" ]]; then
 		confirm "Keep public ports closed during boot until CrowdSec is enforcing bans?" "y" && USE_STRICT_BOOT="y"
 	fi
 fi
-USE_ANUBIS="n"; confirm "Enable anubis (anti-bot proof-of-work)?" "y" && USE_ANUBIS="y"
-CHALLENGE_ALL="n"
-if [[ "$USE_ANUBIS" == "y" ]]; then
-	# strongest anti-bot, but breaks non-browser clients (APIs, RSS, uptime
-	# monitors). Safe for general reverse-proxy use only as an explicit opt-in,
-	# which --update --enable-anubis-catchall also provides for existing installs.
-	confirm "Challenge everything not matched by any rule?" "n" && CHALLENGE_ALL="y"
-fi
 USE_CADDY="n"; confirm "Enable caddy (port 80 -> https redirect, so NPMplus only serves https)?" "n" && USE_CADDY="y"
 # orange cloud only: with plain dns the visitor ips arrive directly and must NOT be
 # taken from cloudflare headers (spoofable by anyone then)
@@ -5450,10 +5168,6 @@ NPMPLUS_IMAGE=$(pin_image "$NPMPLUS_IMAGE_CHANNEL")
 if [[ "$USE_CROWDSEC" == "y" ]]; then
 	CROWDSEC_IMAGE=$(pin_image "$CROWDSEC_IMAGE_CHANNEL")
 fi
-if [[ "$USE_ANUBIS" == "y" ]]; then
-	ANUBIS_IMAGE=$(pin_image "$ANUBIS_IMAGE_CHANNEL")
-	read_anubis_image_metadata "$ANUBIS_IMAGE"
-fi
 if [[ "$USE_CADDY" == "y" ]]; then
 	CADDY_IMAGE=$(pin_image "$CADDY_IMAGE_CHANNEL")
 fi
@@ -5503,7 +5217,6 @@ ENV_LOGROTATE="      - \"LOGROTATE=true\""
 ENV_QUIC_BPF="#      - \"NGINX_QUIC_BPF=true\""
 
 CROWDSEC_SERVICE_HOST="crowdsec"
-ANUBIS_SERVICE_HOST="anubis"
 BRIDGE_HTTP_PORT='      - "80:80/tcp"'
 [[ "$USE_CADDY" == "y" ]] && BRIDGE_HTTP_PORT=""
 IFS= read -r -d '' NPMPLUS_NETWORK_BLOCK <<EOF || true
@@ -5518,16 +5231,10 @@ EOF
 ENV_ADMIN_BINDING='      - "NPM_LISTEN_LOCALHOST=false"'
 if [[ "$USE_HOST_NETWORK" == "y" ]]; then
 	CROWDSEC_SERVICE_HOST="127.0.0.1"
-	ANUBIS_SERVICE_HOST="127.0.0.1"
 	NPMPLUS_NETWORK_BLOCK='    network_mode: host'
 	# Keep the host listener private even in host-network mode. Optional LAN
 	# access is relayed through a UFW-governed systemd socket below.
 	ENV_ADMIN_BINDING='      - "NPM_LISTEN_LOCALHOST=true"'
-fi
-ENV_ANUBIS=""
-if [[ "$USE_ANUBIS" == "y" ]]; then
-	ENV_ANUBIS="      - \"AUTH_REQUEST_ANUBIS_UPSTREAM=http://$ANUBIS_SERVICE_HOST:8923\"
-      - \"ANUBIS_HONEYPOT_LOG_FILE=/run/npmplus-anubis/honeypot.addrs\""
 fi
 ENV_CROWDSEC=""
 if [[ "$USE_CROWDSEC" == "y" ]]; then
@@ -5580,50 +5287,6 @@ fi
 
 # The firewall bouncer has no Docker image. Its native package programs host
 # iptables/ipset INPUT and FORWARD rules; installation is in the block below.
-
-ANUBIS_BLOCK=""
-if [[ "$USE_ANUBIS" == "y" ]]; then
-	# pin image and policy file to the same release so they cannot drift apart:
-	# a policy from main can be newer than the released image and fail to parse
-	IFS= read -r -d '' ANUBIS_BLOCK <<EOF || true
-
-  anubis:
-    container_name: npmplus-anubis
-    restart: $PUBLIC_RESTART_POLICY
-    image: $ANUBIS_IMAGE
-    pull_policy: missing
-    # NPMPLUS_AUX_HARDENING_BEGIN
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges=true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m
-    healthcheck:
-      test: ["CMD", "/ko-app/anubis", "-healthcheck"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    # NPMPLUS_AUX_HARDENING_END
-    ports:
-      - "127.0.0.1:8923:8923"
-    environment:
-$ENV_TZ
-      - "TARGET= " # important: this needs to be and stay one single space
-      - "POLICY_FNAME=/etc/botPolicies.yaml"
-    volumes:
-      - "/opt/anubis.yaml:/etc/botPolicies.yaml:ro"
-      - "/opt/anubis-data:/data"
-EOF
-
-	# Mount only the honeypot-log directory outside npmplus' /data bind. A nested
-	# file bind under /data lets Docker create conflicting directory placeholders.
-	HONEYPOT_LOG_MOUNT='      - "/opt/anubis-data/anubis:/run/npmplus-anubis:ro"'
-else
-	HONEYPOT_LOG_MOUNT=""
-fi
 
 CADDY_BLOCK=""
 if [[ "$USE_CADDY" == "y" ]]; then
@@ -5691,7 +5354,6 @@ $ADMIN_SECRET_MOUNT
     volumes:
       - "$DATA_DIR:/data"
 $CRS_CONTROL_MOUNT
-$HONEYPOT_LOG_MOUNT
     environment:
 $ENV_TZ
       - "PUID=1000"
@@ -5703,10 +5365,8 @@ $ENV_QUIC_BPF
 $ENV_DISABLE_HTTP
 $ENV_DISABLE_IPV6
 $ENV_CF
-$ENV_ANUBIS
 $ENV_CROWDSEC
 $CROWDSEC_BLOCK
-$ANUBIS_BLOCK
 $CADDY_BLOCK
 $ADMIN_SECRET_TOPLEVEL
 EOF
@@ -5714,12 +5374,6 @@ EOF
 chmod 600 "$COMPOSE_FILE"
 if [[ "$USE_CROWDSEC" == "y" ]]; then
 	grant_crowdsec_log_access
-fi
-
-if [[ "$USE_ANUBIS" == "y" ]]; then
-	say "fetching anubis bot policy $ANUBIS_VERSION (status codes adjusted for auth_request)"
-	anubis_policy "$ANUBIS_VERSION" "$CHALLENGE_ALL" "$ANUBIS_SOURCE_REVISION"
-	prepare_anubis_data "$ANUBIS_IMAGE" # subdir holds the honeypot IP log
 fi
 
 if [[ "$USE_CROWDSEC" == "y" ]]; then
@@ -6070,9 +5724,6 @@ fi
 echo "http/3: enable it per host in the UI; needs 443/udp reachable (ufw: done)"
 echo "safe-update: monthly cron, snapshots then updates, auto-reverts on failure (log: /var/log/npmplus-update.log)"
 echo "backup: daily cron, 7 kept in /var/backups/npmplus (log: /var/log/npmplus-backup.log)"
-if [[ "$USE_ANUBIS" == "y" ]]; then
-	echo "anubis: enable per-host via the Auth Request selection in the host form"
-fi
 if [[ "$USE_APPSEC" == "y" ]]; then
 	echo "appsec: WAF protection is on; use each proxy host's AppSec protection switch for compatibility exceptions"
 fi

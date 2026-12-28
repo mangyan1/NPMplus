@@ -38,7 +38,6 @@ mkdir -vp /data/npmplus/avatar \
           /data/html \
           /data/geoip \
           /data/access \
-          /data/anubis \
           /data/crowdsec \
           /data/nginx/redirection_host \
           /data/nginx/proxy_host \
@@ -167,9 +166,6 @@ rm -vrf /data/letsencrypt-acme-challenge \
 touch /data/tls/ech/nginx.conf \
       /data/tls/ech/cron.sh \
       /data/html/index.html \
-      /data/anubis/happy.webp \
-      /data/anubis/reject.webp \
-      /data/anubis/pensive.webp \
       /data/custom_nginx/events.conf \
       /data/custom_nginx/http.conf \
       /data/custom_nginx/http_top.conf \

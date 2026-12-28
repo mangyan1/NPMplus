@@ -119,7 +119,6 @@ services:
 #      - "CROWDSEC_LAPI_URL=http://crowdsec:8080" # required when enabling the example CrowdSec service below
 #      - "CROWDSEC_METRICS_URL=http://crowdsec:6060/metrics" # optional private Prometheus feed for the CrowdSec dashboard
 #      - "CROWDSEC_CAPTCHA_ENABLED=true" # only set true after configuring a Recaptcha site key for the CrowdSec captcha plugin; captcha bans are refused without it, default false
-#      - "AUTH_REQUEST_ANUBIS_UPSTREAM=http://anubis:8923" # scheme + ip/hostname/domain (+ port) to internal anubis, without path, this is unrelated to OIDC
 #      - "AUTH_REQUEST_TINYAUTH_UPSTREAM=http://127.0.0.1:3000" # scheme + ip/hostname/domain (+ port) to internal tinyauth, without path, this is unrelated to OIDC
 #      - "AUTH_REQUEST_OAUTH2PROXY_UPSTREAM=http://127.0.0.1:4180" # scheme + ip/hostname/domain (+ port) to internal oauth2proxy, without path, this is unrelated to OIDC
 #      - "AUTH_REQUEST_VOIDAUTH_UPSTREAM=http://127.0.0.1:3000" # scheme (only http is supported) + ip/hostname/domain (+ port) to internal voidauth, without path, this is unrelated to OIDC
@@ -152,21 +151,6 @@ services:
 #      timeout: 5s
 #      retries: 3
 #      start_period: 90s
-
-# See ADVANCED.md on how to configure your proxy hosts to use anubis and what needs to be changed in the botPolicy to make it work
-#  anubis:
-#    container_name: npmplus-anubis
-#    restart: unless-stopped
-#    image: ghcr.io/mangyan1/npmplus:anubis
-#    pull_policy: always
-#    ports:
-#      - "127.0.0.1:8923:8923"
-#    environment:
-#      - "TZ=your-timezone" # needs to be changed
-#      - "TARGET= " # important: this needs to be and stay one single space
-#      - "POLICY_FNAME=/etc/botPolicies.yaml" # required so the status codes can be changed
-#    volumes:
-#      - "/opt/anubis.yaml:/etc/botPolicies.yaml:ro" # create this file before deployment; use the image's io.npmplus.upstream.revision label in https://raw.githubusercontent.com/TecharoHQ/anubis/<upstream-commit>/data/botPolicies.yaml so the policy matches the pinned build
 
 # This can be used to keep the geoip databases for geoblocking and goaccess updated, environment variables must be configured
 #  geoipupdate:

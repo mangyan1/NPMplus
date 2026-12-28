@@ -211,7 +211,7 @@ if [[ -f /var/lib/npmplus/strict-boot-protection ]]; then
 		fi
 		fail=1
 	fi
-	for container in npmplus npmplus-anubis npmplus-caddy; do
+	for container in npmplus npmplus-caddy; do
 		docker inspect "$container" >/dev/null 2>&1 || continue
 		if [[ "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$container")" == "on-failure" ]]; then
 			ok "$container cannot bypass the boot gate after Docker restarts"
