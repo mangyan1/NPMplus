@@ -191,7 +191,7 @@ async function runDetectionPass(opts) {
 			// Only observed traffic may change a flag — to exemption (api-only)
 			// or back to challenge (browser/mixed).
 			const desired = classification === "api-only" ? 1 : inactive ? null : 0;
-			let action = desired === 1 ? "exempt-challenge" : desired === 0 ? "challenge-on" : "unchanged (no traffic in window)";
+			let action = desired === 1 ? "exempt-challenge" : desired === 0 ? "challenge-on" : "inactive - unchanged (no traffic in window)";
 			if (legacy) action += " (not applied — report-only)";
 			process.stdout.write(`${host.display}	${classification}	${action}	${exclusionCommand(opts.db, host.id)}\n`);
 			if (!legacy && desired !== null) writes.push([desired, host.id]);

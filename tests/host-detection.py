@@ -6,6 +6,7 @@ no docker, no root. The regenerate-once marker targets /data/nginx inside the
 container, so outside it the pass must degrade to a warning, never a crash.
 """
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import shutil
@@ -17,7 +18,18 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "rootfs" / "usr" / "local" / "bin" / "npmplus-host-detection.mjs"
-RECENT = "26/Dec/2026:10:00:00 +0000"
+
+
+def _recent_stamp():
+    # Relative on purpose: a hardcoded date slides out of the 7-day detection
+    # window with the calendar and rots the fixture (installer-recovery.py's
+    # stamp() computes the same way for the same reason).
+    when = datetime.now(timezone.utc) - timedelta(days=1)
+    months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    return f"{when.day:02d}/{months[when.month - 1]}/{when.year}:{when.hour:02d}:{when.minute:02d}:{when.second:02d} +0000"
+
+
+RECENT = _recent_stamp()
 
 NODE = shutil.which("node")
 DOCKER_IMAGE = os.environ.get("NPMPLUS_TEST_NODE_IMAGE", "")
