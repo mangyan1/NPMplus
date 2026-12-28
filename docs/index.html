@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NPMplus Security Fork — maintained by mangyan1</title>
-  <meta name="description" content="A practical NPMplus fork with guided setup, CrowdSec AppSec WAF monitoring, Anubis visibility, recoverable updates, backups, and reliable restarts.">
+  <meta name="description" content="A practical NPMplus fork with guided setup, CrowdSec AppSec WAF monitoring, recoverable updates, backups, and reliable restarts.">
   <meta name="keywords" content="NPMplus, Nginx Proxy Manager, CrowdSec, AppSec, WAF, reverse proxy, self-hosting">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#ffffff">
@@ -32,7 +32,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "NPMplus Security Fork",
-    "description": "A practical NPMplus fork with guided setup, CrowdSec AppSec WAF monitoring, Anubis visibility, recoverable updates, backups, and reliable restarts.",
+    "description": "A practical NPMplus fork with guided setup, CrowdSec AppSec WAF monitoring, recoverable updates, backups, and reliable restarts.",
     "codeRepository": "https://github.com/mangyan1/NPMplus",
     "url": "https://mangyan1.github.io/NPMplus/",
     "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -494,7 +494,7 @@
 
     <div class="wrap preview">
       <figure class="preview-frame">
-        <img src="security-overview.webp" width="1307" height="842" alt="NPMplus security overview showing CrowdSec and Anubis status, local bans, attack mix, WAF verdicts, and a geographic attack map">
+        <img src="security-overview.webp" width="1307" height="842" alt="NPMplus security overview showing CrowdSec status, local bans, attack mix, WAF verdicts, and a geographic attack map">
         <figcaption>
           <strong>The current security overview</strong>
           <a href="security-overview.webp">Open the full-size interface capture</a>
@@ -504,7 +504,7 @@
 
     <section class="wrap facts" aria-label="Project capabilities">
       <p><strong>Reverse proxy</strong>Nginx, TLS, HTTP/3</p>
-      <p><strong>Protection</strong>CrowdSec, AppSec WAF, Anubis</p>
+      <p><strong>Protection</strong>CrowdSec, AppSec WAF</p>
       <p><strong>Recovery</strong>Backups and rollback</p>
       <p><strong>Operations</strong>Protected boot and tracing</p>
     </section>
@@ -518,7 +518,7 @@
         <article>
           <h3>Setup</h3>
           <p>A guided installer checks the host, keeps the dashboard on loopback, and asks before changing the firewall or operating system.</p>
-          <p>It can install CrowdSec, AppSec, Anubis, backups, and unattended security updates without requiring hand-written Compose files.</p>
+          <p>It can install CrowdSec, AppSec, backups, and unattended security updates without requiring hand-written Compose files.</p>
         </article>
         <article>
           <h3>Daily operation</h3>
@@ -543,7 +543,7 @@
       <div class="wrap install-grid">
         <div>
           <h2>Start with one command</h2>
-          <p>For Debian 12/13 or Ubuntu 22.04+. On a new server, choose Install. Run the same command later for a simple menu with safe update, CrowdSec checks, reboot diagnostics, and uninstall. Recommended defaults enable CrowdSec, AppSec WAF, the firewall bouncer, and Anubis.</p>
+          <p>For Debian 12/13 or Ubuntu 22.04+. On a new server, choose Install. Run the same command later for a simple menu with safe update, CrowdSec checks, reboot diagnostics, and uninstall. Recommended defaults enable CrowdSec, AppSec WAF, the firewall bouncer.</p>
         </div>
         <div class="command">
           <pre><code>wget -qO setup-npmplus.sh \

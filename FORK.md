@@ -1,7 +1,7 @@
 # Maintaining the NPMplus security fork
 
-This fork follows `ZoeyVid/NPMplus` while maintaining the installer, CrowdSec and
-Anubis reporting, recovery tooling, and documented security corrections. Upstream
+This fork follows `ZoeyVid/NPMplus` while maintaining the installer, CrowdSec
+reporting, recovery tooling, and documented security corrections. Upstream
 updates enter through reviewed merge proposals into `mangyan1/NPMplus:develop`.
 The installed server then updates from this fork's tested image and installer.
 
@@ -1051,3 +1051,29 @@ advisory #45; releases younger than the seven-day quarantine stay out.
   LoginPage auto-redirects to /api/oidc whenever health reports
   `password:false`, and /api/oidc is not mocked, so inverting that
   value strands the tab on the JSON endpoint instead of the login form.
+## Anubis retirement (2026-12-28)
+
+The owner-gated retirement (round 1 decision 5 and the retirement gate above)
+fired: Anubis is removed full-stack, and CrowdSec Bot Detection (the AppSec
+challenge collection) is now the sole bot-defense layer.
+
+Scope (commits on develop): backend reporting, auth-request provider, and
+honeypot surface (4c203f10); frontend monitoring page, status hooks, and
+provider option (a9805947); installer deployment path, existing-install
+cleanup, rootfs/compose/doctor, docs, and CI security-image build + workflow
+legs (280fa431, f1a853a0). The safe-update wrapper gains `retire_anubis()`
+(wrapper version 11), which stops/removes a legacy `npmplus-anubis`
+container, its crons, and `/opt/anubis*` data BEFORE the pre-snapshot, so
+updates and rollbacks never resurrect it; installer SCRIPT_VERSION
+1.86 -> 1.87.
+
+Accepted losses (per the retirement gate): the honeypot trap, its 7-day
+auto-bans, and the honeypot-to-CrowdSec ban bridge. Old backups containing
+`opt/anubis.yaml` are refused by `--restore` (fail-safe; manual tar
+extraction still works). The first monthly cron update after the removal
+runs under a legacy version-10 wrapper and does not retire; the next update
+(or any manual `--update`) does.
+
+Historical lines above (v1.62 builds, merge notes, decision records) are kept
+verbatim as the fork's decision log.
+

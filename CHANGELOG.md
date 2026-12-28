@@ -4,6 +4,9 @@ All notable changes to the NPMplus Security Fork are documented here. The fork u
 
 ## Unreleased
 
+- Removed: Anubis full-stack retirement - backend reporting, auth-request provider, and honeypot surface (4c203f10); frontend monitoring page, status hooks, and provider option (a9805947); installer deployment path, existing-install cleanup on update, rootfs/compose/doctor, docs, and CI security-image build + workflow legs (280fa431, f1a853a0). CrowdSec Bot Detection challenge is now the sole bot-defense layer.
+- Changed: installer SCRIPT_VERSION 1.86 -> 1.87; safe-update wrapper version 10 -> 11 with a pre-snapshot `retire_anubis()` cleanup that stops/removes a legacy `npmplus-anubis` container, its crons, and `/opt/anubis*` data (idempotent; rollback never resurrects it).
+
 ## v2.17.1-mangyan1.rc.8 - 2026-12-27
 
 Supersedes rc.7: the full-codebase audit fixes, end-to-end selectable bot-challenge modes, the single-row CrowdSec tab strip with phone-flow fix, and CI enforcement of the local-only suites.

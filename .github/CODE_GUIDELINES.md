@@ -37,7 +37,7 @@ wins and the upstream change needs explicit owner-approved redesign first.
 8. **Rate limits are security boundaries.** Login throttling (5 failures /
    5 minutes, failures count) and the per-route limits keep their semantics.
    "Optimization" may not bypass, widen, or skip them.
-9. **CrowdSec, AppSec, Anubis, and the firewall bouncer are never disabled**
+9. **CrowdSec, AppSec, and the firewall bouncer are never disabled**
    to make a test, scan, or workflow pass. Findings get documented triage.
 
 ## Change discipline (how to work here)

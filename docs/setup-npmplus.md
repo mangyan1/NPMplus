@@ -1,6 +1,6 @@
 # NPMplus host setup and operations
 
-`setup-npmplus.sh` is the single interactive entry point for installing and operating this fork on a Debian or Ubuntu host. Run it as root, normally through `sudo`. It manages files under `/opt/npmplus`, optional CrowdSec and Anubis state, and only the host helpers described below.
+`setup-npmplus.sh` is the single interactive entry point for installing and operating this fork on a Debian or Ubuntu host. Run it as root, normally through `sudo`. It manages files under `/opt/npmplus`, optional CrowdSec state, and only the host helpers described below.
 
 The installer intentionally does not deploy PHP-FPM. This fork treats NPMplus as a reverse proxy and security boundary; every proxied application remains responsible for its own runtime, application files, updates, and health checks. Keep the `PHP83`, `PHP84`, and `PHP85` options disabled unless you deliberately leave this recommended deployment model and accept the advanced compatibility tradeoffs documented in `ADVANCED.md`.
 
@@ -20,7 +20,7 @@ sudo bash setup-npmplus.sh
 
 The version-pinned installer is verified against its checksum file before it is read or run. Rolling `develop` builds remain available for maintainers directly from the [branch](https://raw.githubusercontent.com/mangyan1/NPMplus/develop/setup-npmplus.sh).
 
-On a new server, select **Install NPMplus**. On an existing installation, the same command offers safe update, CrowdSec doctor, startup/reboot diagnostics, advanced reconfiguration, and uninstall. The interactive installation prompts cover the initial administrator, CrowdSec and AppSec, the firewall bouncer, Anubis, Caddy, Cloudflare trust, UFW, and unattended security upgrades. The recommended defaults enable CrowdSec, AppSec, the firewall bouncer, and Anubis. Existing UFW rules are preserved unless a reset is explicitly approved. Before a reset, the script detects the active SSH port and asks for confirmation so it does not assume port 22.
+On a new server, select **Install NPMplus**. On an existing installation, the same command offers safe update, CrowdSec doctor, startup/reboot diagnostics, advanced reconfiguration, and uninstall. The interactive installation prompts cover the initial administrator, CrowdSec and AppSec, the firewall bouncer, Caddy, Cloudflare trust, UFW, and unattended security upgrades. The recommended defaults enable CrowdSec, AppSec, and the firewall bouncer. Existing UFW rules are preserved unless a reset is explicitly approved. Before a reset, the script detects the active SSH port and asks for confirmation so it does not assume port 22.
 
 RC1 is the first candidate of the new 2.17.1 base. It contains everything in RC9 plus the two November upstream reconciliations: nginx 1.31.10, Caddy 2.11.9, the admin permission model with automatically migrated per-host disable flags, login session gating fixes, startup regeneration of existing hosts, and installer recovery hardening through v1.72. It is being tested against real traffic before promotion.
 
@@ -39,9 +39,8 @@ Enter that token in the setup form. The token file is mode `0600` and is removed
 The script installs these root-owned helpers:
 
 - `/usr/local/bin/npmplus-safe-update`: transactional monthly update.
-- `/usr/local/bin/npmplus-backup`: daily data backup, retaining seven archives. NPMplus and CrowdSec SQLite databases use consistent online snapshots; CrowdSec, AppSec, Anubis, and the firewall bouncer stay active. Completed root-only archives are published atomically, and failed snapshots or archive creation leave previous backups intact.
+- `/usr/local/bin/npmplus-backup`: daily data backup, retaining seven archives. NPMplus and CrowdSec SQLite databases use consistent online snapshots; CrowdSec, AppSec, and the firewall bouncer stay active. Completed root-only archives are published atomically, and failed snapshots or archive creation leave previous backups intact.
 - `/usr/local/bin/npmplus-crowdsec-heal`: daily validation and repair of CrowdSec credentials.
-- `/usr/local/bin/anubis-honeypot-ban`: optional five-minute Anubis-to-CrowdSec bridge.
 - `/usr/local/sbin/npmplus-start-protected`: optional fail-closed startup gate for the public containers.
 - `/usr/local/sbin/npmplus-boot-guard`: pre-Docker packet guard used by protected startup.
 - `/usr/local/sbin/npmplus-cloudflare-origin-lock`: optional Cloudflare address-list refresh and host/Docker packet filter.
@@ -69,7 +68,7 @@ Download the new versioned installer and checksum first when moving to a newer r
 
 The next develop update moves custom proxy-host locations and their ordered access
 lists into database tables and removes previously soft-deleted records. Active
-proxy destinations, access-list selections, and Anubis inheritance are preserved.
+proxy destinations and access-list selections are preserved.
 Use the safe updater so the database and files are snapshotted before migration.
 These migrations cannot be undone by selecting an older container image: restore
 the matching pre-update snapshot together with its image when rolling back.
@@ -165,7 +164,7 @@ sha256sum -c setup-npmplus.sh.sha256 &&
 sudo bash setup-npmplus.sh --update --enable-strict-boot
 ```
 
-Protected startup changes the public NPMplus, Anubis, and Caddy restart policies to `on-failure`, but does not depend on Docker honoring that behavior in every daemon-restart edge case. `npmplus-boot-guard.service` is a required precondition for Docker, installs raw-table rules before the daemon starts, and blocks non-private sources on ports 80/443. If the guard itself cannot be installed, Docker startup fails closed instead of exposing an unguarded listener. The firewall-bouncer unit is restarted with Docker after its packet chains are restored; `npmplus-public.service` then waits for the containerized CrowdSec LAPI, verifies CrowdSec rules in both `INPUT` and `FORWARD`, allows a short initial decision-stream grace period, starts the public containers behind the guard, and removes the guard only after every service and both local HTTPS/API probes are healthy. A failed security or health check leaves the external guard active. CrowdSec itself retains `unless-stopped` so the LAPI can become ready.
+Protected startup changes the public NPMplus and Caddy restart policies to `on-failure`, but does not depend on Docker honoring that behavior in every daemon-restart edge case. `npmplus-boot-guard.service` is a required precondition for Docker, installs raw-table rules before the daemon starts, and blocks non-private sources on ports 80/443. If the guard itself cannot be installed, Docker startup fails closed instead of exposing an unguarded listener. The firewall-bouncer unit is restarted with Docker after its packet chains are restored; `npmplus-public.service` then waits for the containerized CrowdSec LAPI, verifies CrowdSec rules in both `INPUT` and `FORWARD`, allows a short initial decision-stream grace period, starts the public containers behind the guard, and removes the guard only after every service and both local HTTPS/API probes are healthy. A failed security or health check leaves the external guard active. CrowdSec itself retains `unless-stopped` so the LAPI can become ready.
 
 The firewall bouncer uses its supported iptables/ipset backend with both `INPUT` and `FORWARD` chains. `INPUT` protects host-networked listeners; `FORWARD` protects ordinary Docker-published ports that bypass UFW's usual input path. The bouncer is coupled to Docker so its rules are reinstalled after a daemon restart.
 
@@ -180,20 +179,18 @@ sudo bash setup-npmplus.sh --update --enable-strict-boot --enable-cloudflare-ori
 
 The lock downloads Cloudflare's [published IPv4 and IPv6 ranges](https://www.cloudflare.com/ips/), validates them, atomically keeps a last-known-good copy, and permits those ranges plus loopback/RFC1918/ULA networks on public web ports. It rejects other sources in an iptables raw-table pre-routing chain, before host `INPUT`, Docker `FORWARD`, UFW, and destination NAT. Its list refresh runs daily. This does not disable CrowdSec: allowed Cloudflare requests continue to pass through CrowdSec and AppSec. Because rejected direct-origin probes never reach Nginx, they are blocked rather than recorded as CrowdSec attack activity. Leave this opt-in off while specifically evaluating how the release candidate observes direct scans. It also does not replace upstream DDoS protection; a router/hypervisor allowlist or Cloudflare Tunnel remains stronger because unwanted traffic is discarded before reaching the VM.
 
-Do not enable the origin lock while any website, licensing API, webhook, or other public hostname on ports 80/443 is DNS-only. Such traffic correctly stops reaching the origin. Multiple orange-clouded websites and APIs may share the same public IP. Keep Anubis disabled per API host even when Cloudflare and CrowdSec remain enabled.
+Do not enable the origin lock while any website, licensing API, webhook, or other public hostname on ports 80/443 is DNS-only. Such traffic correctly stops reaching the origin. Multiple orange-clouded websites and APIs may share the same public IP.
 
 Manual and scheduled updates use the same maintenance lock and safe-update wrapper. The update refuses to use an unhealthy or incomplete running stack as its rollback baseline. It then:
 
 1. Saves the Compose file, exact running image IDs, setup/helper scripts, cron definitions, and installer-owned boot/firewall helpers.
 2. Creates an online SQLite backup before a new application image can perform migrations.
-3. Briefly stops CrowdSec and Anubis while copying their database-backed state, then restarts them. An exit trap attempts to restart a service if this snapshot is interrupted.
-4. Resolves the configured image channels to immutable digests, refreshes optional Anubis policy and CrowdSec credentials, and redeploys. A transient Docker port-release failure during container replacement is retried once before rollback.
+3. Briefly stops CrowdSec while copying its database-backed state, then restarts it. An exit trap attempts to restart a service if this snapshot is interrupted.
+4. Resolves the configured image channels to immutable digests, refreshes CrowdSec credentials, and redeploys. A transient Docker port-release failure during container replacement is retried once before rollback.
 5. Checks every configured container, Docker health status, both NPMplus API listeners, CrowdSec LAPI credentials, and the AppSec listener when AppSec is configured.
 6. Restores the saved application database, security-service state, host helpers, Compose file, and exact image IDs if the checks fail twice.
 
 When upgrading an installation made by setup script v1.4 or earlier, v1.6 and later automatically replace the legacy updater before delegation and repair the installed setup script's execute permission. This avoids the legacy `/opt/npmplus/setup-npmplus.sh: Permission denied` failure and wrapper recursion.
-
-Setup script v1.7 and later also repair the ownership of the persistent Anubis data directory before the safe-update preflight. Anubis runs as a non-root user; older root-owned `/opt/anubis-data` directories could make its bbolt database unwritable and leave `npmplus-anubis` restarting after installation or reboot.
 
 Setup script v1.9 corrects the strict update probes: port 443 is checked as the public frontend listener, while the pretty-printed JSON API health response is checked on the admin listener at port 81.
 
@@ -202,8 +199,6 @@ Setup script v1.10 bumps the generated safe-update wrapper to version 3, ensurin
 Setup script v1.11 retries Compose deployment once when Docker has not yet released a published port from the container being replaced. Persistent port conflicts still trigger the normal automatic rollback.
 
 Setup script v1.12 updates image references within their specific Compose service and retains the source tag alongside each immutable digest. This prevents the `develop` application and `caddy` images, which share one container repository, from being confused during an update.
-
-Setup script v1.13 discovers the latest Anubis release through GitHub's public release redirect instead of the rate-limited anonymous REST API. An exhausted API quota can therefore no longer abort an otherwise healthy safe update.
 
 Setup script v1.14 installs a Docker `ExecStartPre` resolver-file gate for hosts where `network-online.target` becomes active before DHCP or resolvconf publishes a nameserver.
 
@@ -221,8 +216,6 @@ Setup script v1.21 installs generated host helpers by atomic replacement. An upd
 
 Setup script v1.22 adds a terminal-aware maintenance menu to the same standalone script. A new server defaults to installation; an existing server defaults to safe update and also offers the integrated CrowdSec doctor, read-only startup/reboot report, advanced reconfiguration, and guarded uninstall. Explicit command-line options remain available for automation, and piped installations keep their previous no-menu behavior.
 
-Setup script v1.23 creates the Anubis honeypot log before deployment and mounts its directory read-only outside NPMplus's `/data` bind. This prevents Docker from replacing the expected file with conflicting directory placeholders. Updates repair the affected release-candidate layout before health checks, retain a root-only Compose backup, and restart Anubis when its log path needed repair.
-
 Setup script v1.24 distinguishes an installed native CrowdSec daemon from Debian's harmless `config-files` record. A successful `apt remove crowdsec` can leave that record behind; it no longer blocks the Dockerized CrowdSec service or causes an interrupted fresh installation.
 
 Setup script v1.25 replaces the ambiguous public-admin prompt with an optional private-LAN mode. It detects and confirms the VM's RFC1918 address and subnet, keeps Docker port 81 on loopback, and exposes the private address through a systemd socket relay governed by a source-subnet-limited UFW rule. This avoids Docker's ordinary UFW-bypass behavior. It also removes installer-owned legacy global port-81 UFW rules. The default remains loopback-only access through an SSH tunnel. Router port forwarding can still make the private address reachable externally, so port 81 must not be forwarded.
@@ -237,8 +230,6 @@ Setup script v1.27 locates `systemd-socket-proxyd` in both Debian/Ubuntu systemd
 
 Setup script v1.28 makes private-LAN administration a single yes/no choice. After `y`, the installer uses the detected private VM address and connected subnet automatically and prints them for reference instead of asking beginners to re-enter or approve raw networking values.
 
-Setup script v1.29 changes Anubis's global unmatched-request challenge to an explicit opt-in. Its default is now `n`, preserving API, licensing, webhook, monitoring, RSS, and other non-browser clients while leaving targeted Anubis protection available.
-
 Setup script v1.30 repairs containers left with the deleted `/run/npmplus-initial-admin-password` bind mount and prevents fresh installs from creating that reboot dependency. The CrowdSec doctor now reports the actual stopped-container error instead of mislabeling it as a missing bouncer key. The generated auxiliary services use read-only root filesystems, drop all Linux capabilities, enable `no-new-privileges`, and expose Docker health checks; Caddy receives only `NET_BIND_SERVICE`. Existing installer-managed services adopt these profiles through the transactional updater, while manually customized security profiles are preserved.
 
 Setup script v1.32 fixes two additional host-service failures found during an RC3 reboot test. The private-LAN port-81 socket can now bind before DHCP assigns the VM address and is ordered after `network-online.target`. Installer-managed firewall bouncers receive the complete logging configuration plus the daemon compatibility setting required by supported Ubuntu packages, validate before startup, and wait for the containerized CrowdSec LAPI. Safe update repairs both RC3 configurations automatically. The reboot report and CrowdSec doctor now include these host services directly.
@@ -251,7 +242,7 @@ Setup script v1.35 adds the independent pre-Docker boot guard after live CI show
 
 Setup script v1.36 fixes the command-line validator so the documented emergency uninstall form, `--uninstall --no-backup`, reaches the existing confirmation and cleanup path. Unknown uninstall flags and extra arguments are still rejected.
 
-Setup script v1.37 removes a protected-start race caused by combining `grep -q` with shell `pipefail` while discovering optional Compose services. Protected startup now reads the complete Compose service list once and starts every configured public service, so Anubis or Caddy cannot be intermittently omitted by a harmless upstream SIGPIPE.
+Setup script v1.37 removes a protected-start race caused by combining `grep -q` with shell `pipefail` while discovering optional Compose services. Protected startup now reads the complete Compose service list once and starts every configured public service, so Caddy cannot be intermittently omitted by a harmless upstream SIGPIPE.
 
 Setup script v1.38 repairs RC-era installations where an interrupted/retried setup left the installer-generated firewall-bouncer package and configuration without its ownership marker. During update, adoption occurs only when the CrowdSec Compose service, installed package, local-LAPI address, and setup-script configuration signature all match. This lets protected startup be enabled without blindly claiming an unrelated administrator-managed bouncer.
 
@@ -285,9 +276,9 @@ history sample in bounded batches. See [extended history and IPv6 offender guida
 for its limits and how IPv6 visitors can be blocked through a trusted proxy even
 when the origin uses IPv4.
 
-Open **CrowdSec** in the NPMplus navigation to see the combined CrowdSec, AppSec, and Anubis security dashboard. Its five tabs separate the daily operator view from deeper details:
+Open **CrowdSec** in the NPMplus navigation to see the combined CrowdSec and AppSec security dashboard. Its five tabs separate the daily operator view from deeper details:
 
-- **Overview** shows attack activity, local bans, community protection, and honeypot bans as clickable summary cards. The attack-mix donut groups attacks by type—brute force, probing, injection, WAF blocks, and so on—with a clickable legend that opens the attacks breakdown modal, and the activity strip underneath shows when they happened, with the current interval highlighted. Machine scenario identifiers are shown as readable labels ("crowdsecurity/http-probing" becomes "HTTP probing"); unknown identifiers keep their raw name instead of guessing wrong. The WAF card summarizes AppSec inspection: how many requests were blocked, the pass/blocked traffic split, and whether AppSec is configured at all. The local-bans card reports decision availability and LAPI read activity. Those reads do not prove that a bouncer blocked traffic. Clickable filters cover top scenarios, countries, ASNs, attacker IPs, and targets. The geographic map animates up to 12 aggregated attack origins with one inline SVG and CSS-only effects; it does not load map tiles, use WebGL, perform browser-side IP lookup, or render the full CAPI address list. The pulses are a visual sequence, not inferred network routes.
+- **Overview** shows attack activity, local bans, and community protection as clickable summary cards. The attack-mix donut groups attacks by type—brute force, probing, injection, WAF blocks, and so on—with a clickable legend that opens the attacks breakdown modal, and the activity strip underneath shows when they happened, with the current interval highlighted. Machine scenario identifiers are shown as readable labels ("crowdsecurity/http-probing" becomes "HTTP probing"); unknown identifiers keep their raw name instead of guessing wrong. The WAF card summarizes AppSec inspection: how many requests were blocked, the pass/blocked traffic split, and whether AppSec is configured at all. The local-bans card reports decision availability and LAPI read activity. Those reads do not prove that a bouncer blocked traffic. Clickable filters cover top scenarios, countries, ASNs, attacker IPs, and targets. The geographic map animates up to 12 aggregated attack origins with one inline SVG and CSS-only effects; it does not load map tiles, use WebGL, perform browser-side IP lookup, or render the full CAPI address list. The pulses are a visual sequence, not inferred network routes.
 - **Attack activity** shows alerts observed by this instance, with search, filters, sanitized event details, and one-click manual-ban prefilling. The table separates the two sides of an attack: **Source** is the offender IP CrowdSec recorded, and **Target** is the URI that was attacked, so an entry never reads as your own address being the attacker.
 - **Active bans** lists only local detections, manual bans, and imported local decisions. It loads 25 rows at a time and provides audited unban actions.
 - **WAF** reports whether AppSec is configured, request totals since CrowdSec started, passed and blocked traffic, block rate, the non-secret failure/body-handling policy, and the top triggered rules with hit counts since CrowdSec last started.
@@ -295,7 +286,7 @@ Open **CrowdSec** in the NPMplus navigation to see the combined CrowdSec, AppSec
 
 CrowdSec CAPI and blocklist decisions remain downloaded and enforced by the configured remediation components. The dashboard summarizes them as a community-protection count instead of loading the large remote IP list. It intentionally does not offer ordinary unban actions for those remote entries because CrowdSec can download them again. Clicking the community card shows the aggregate origin counts without exposing the individual addresses.
 
-The header reports CrowdSec availability, AppSec state, Anubis reachability, and honeypot-log readiness separately. Honeypot readiness means the Anubis trap log is readable; it does not claim that an attacker has already been caught. The honeypot KPI reports active bans created from those catches, and its detail modal lists each active honeypot ban with its source, reason, and expiry time, plus the addresses recently caught by the trap. If CrowdSec decision counts are temporarily unavailable, the AppSec configuration, Anubis, and honeypot checks still report independently where possible.
+The header reports CrowdSec availability and AppSec state. If CrowdSec decision counts are temporarily unavailable, the AppSec configuration check still reports independently where possible.
 
 Each proxy host and custom location has a positive **CrowdSec AppSec protection** switch. It is on by default and takes effect when AppSec is configured globally. Turn it off only for the affected host or location when a legitimate upload, API, or webhook has a confirmed compatibility problem. This exception disables WAF inspection for that route only; CrowdSec IP decisions and firewall-bouncer enforcement remain active.
 
@@ -316,11 +307,11 @@ NPMplus installs missing Certbot DNS plugins on demand into the running applicat
 
 ## Container vulnerability monitoring
 
-GitHub Actions resolves and scans the exact published NPMplus, Caddy, CrowdSec, and Anubis image digests selected by the develop installer every day with a digest-pinned Trivy release. Installer 1.85 uses fork-maintained [CrowdSec](../security-images/crowdsec/README.md) and [Anubis](../security-images/anubis/README.md) builds from immutable stable upstream sources. Both architectures pass native tests, runtime checks, and scans before those auxiliary images are published. Anubis's policy comes from the exact source revision recorded in its pinned image; the daily gate also checks that it matches the latest stable upstream release. Existing release candidates retain their release-specific installer and image choices.
+GitHub Actions resolves and scans the exact published NPMplus, Caddy, and CrowdSec image digests selected by the develop installer every day with a digest-pinned Trivy release. Installer 1.87 uses a fork-maintained [CrowdSec](../security-images/crowdsec/README.md) build from immutable stable upstream sources. Both architectures pass native tests, runtime checks, and scans before those auxiliary images are published. Existing release candidates retain their release-specific installer and image choices.
 
-Medium, high, or critical findings fail the deployed CrowdSec, Anubis, and Caddy gates without exceptions. NPMplus retains its high/critical gate and reviewed packaging-tool baseline in `.trivy/npmplus.yaml`. As reviewed on October 2, 2026, four high-severity exceptions still expire **October 4, 2026**; two medium packaging findings remain visible in the raw report below that gate's threshold. The separately installed Certbot urllib3 is patched, while current stable pip still bundles affected dependencies. Runtime DNS-provider plugin installation remains supported.
+Medium, high, or critical findings fail the deployed CrowdSec and Caddy gates without exceptions. NPMplus retains its high/critical gate and reviewed packaging-tool baseline in `.trivy/npmplus.yaml`. As reviewed on October 2, 2026, four high-severity exceptions still expire **October 4, 2026**; two medium packaging findings remain visible in the raw report below that gate's threshold. The separately installed Certbot urllib3 is patched, while current stable pip still bundles affected dependencies. Runtime DNS-provider plugin installation remains supported.
 
-Pull requests also scan the final Linux/AMD64 NPMplus image and any changed Caddy image before they can pass. Daily artifacts retain readable reports, actionable SARIF, and unsuppressed JSON at every severity for 30 days. Accepted NPMplus findings stay in the readable/raw artifacts while GitHub code scanning receives actionable findings. Original upstream CrowdSec and Anubis images have separate unsuppressed comparison reports; their historical exception files are not used by the deployed-image gates. Unclassified Go module findings remain in raw reports, with affected-package dependency checks documented in the build guides and [fork notes](../FORK.md). CrowdSec, AppSec, the firewall bouncer, and Anubis remain enabled.
+Pull requests also scan the final Linux/AMD64 NPMplus image and any changed Caddy image before they can pass. Daily artifacts retain readable reports, actionable SARIF, and unsuppressed JSON at every severity for 30 days. Accepted NPMplus findings stay in the readable/raw artifacts while GitHub code scanning receives actionable findings. Original upstream CrowdSec images have separate unsuppressed comparison reports; their historical exception files are not used by the deployed-image gates. Unclassified Go module findings remain in raw reports, with affected-package dependency checks documented in the build guides and [fork notes](../FORK.md). CrowdSec, AppSec, and the firewall bouncer remain enabled.
 
 The optional Caddy image retains stable Caddy 2.11.4 with a patched Go toolchain, explicit patched module versions, and refreshed Alpine packages. Before publication, its generated build module passes a source vulnerability check, an import guard for deprecated OpenPGP, and upstream HTTP/tracing tests. Its trace exporters now use the patched 1.45.0 release alongside the logging modules.
 
@@ -337,9 +328,9 @@ Append `--disable-mfa` when both the password and MFA need to be reset.
 
 ## Backups and restoration
 
-Daily archives are written to `/var/backups/npmplus/npmplus-YYYY-MM-DD-HHMMSS.tar.gz`, mode `0600`, with the newest seven retained. They contain NPMplus data and certificates, CrowdSec state, the generated Compose file, and optional Anubis policy. While NPMplus is running, the helper creates `npmplus/database.backup.sqlite` through SQLite's backup API and includes it in the archive.
+Daily archives are written to `/var/backups/npmplus/npmplus-YYYY-MM-DD-HHMMSS.tar.gz`, mode `0600`, with the newest seven retained. They contain NPMplus data and certificates, CrowdSec state, and the generated Compose file. While NPMplus is running, the helper creates `npmplus/database.backup.sqlite` through SQLite's backup API and includes it in the archive.
 
-To restore an archive, run the setup script's restore action. It validates the archive, snapshots the state it replaces, restores the database, certificates, access lists, CrowdSec state, and optional Anubis policy, re-registers any CrowdSec key the LAPI rejects - including the host firewall bouncer, whose key the restored CrowdSec database has never seen and whose death after the next reboot would keep the protected boot gate closed - restarts the stack, and waits for it to become healthy. Without a file argument it lists the newest archives found in `/var/backups/npmplus`, `/tmp` (the documented `scp` landing spot for a migration), and the current directory; the file argument may also be a directory (the newest archive inside it is picked) or any renamed archive, since the layout check is the gate:
+To restore an archive, run the setup script's restore action. It validates the archive, snapshots the state it replaces, restores the database, certificates, access lists, and CrowdSec state, re-registers any CrowdSec key the LAPI rejects - including the host firewall bouncer, whose key the restored CrowdSec database has never seen and whose death after the next reboot would keep the protected boot gate closed - restarts the stack, and waits for it to become healthy. Without a file argument it lists the newest archives found in `/var/backups/npmplus`, `/tmp` (the documented `scp` landing spot for a migration), and the current directory; the file argument may also be a directory (the newest archive inside it is picked) or any renamed archive, since the layout check is the gate:
 
 ```bash
 # interactive: pick one of the listed archives
@@ -404,22 +395,9 @@ If the backup helper is unavailable or fails, the uninstall stops without deleti
 sudo /opt/npmplus/setup-npmplus.sh --uninstall --no-backup
 ```
 
-Uninstall removes NPMplus containers, `/opt/npmplus`, optional CrowdSec and Anubis state, the protected-start/origin-lock packet rules, and the cron/helper files owned by this script. It retains `/var/backups/npmplus`, container images, unrelated Docker systemd drop-ins, unrelated packages, and all UFW rules. A CrowdSec firewall bouncer is removed only when an ownership marker proves this script installed it.
+Uninstall removes NPMplus containers, `/opt/npmplus`, optional CrowdSec state, the protected-start/origin-lock packet rules, and the cron/helper files owned by this script. It retains `/var/backups/npmplus`, container images, unrelated Docker systemd drop-ins, unrelated packages, and all UFW rules. A CrowdSec firewall bouncer is removed only when an ownership marker proves this script installed it.
 
 ## Diagnostics
-
-The Security overview's **Honeypot decisions** modal separates Anubis reachability,
-log readiness, CrowdSec decisions, and the honeypot bridge's last run. Installer
-v1.57 and the accompanying image add bridge status and pending-ban evidence; older
-tooling displays "Not observed". Allow one five-minute cron interval after updating.
-See [Anubis reporting](anubis-reporting.md) for reporting definitions and limitations.
-
-Installer v1.58 or later (v1.59 in RC8) and its accompanying image also add **Anubis outcomes**, expandable
-host/location configuration coverage, and timestamped observation/ban history in
-that modal. Metrics stay private and run on a one-minute collector; windowed values
-need a baseline and a completed five-minute interval. See [Anubis reporting](anubis-reporting.md)
-for installation requirements, retention limits, and the distinction between an
-observed address and the original request time.
 
 Run the current setup script and select either **Check or repair CrowdSec** or **Create a startup/reboot diagnostic report**. Both tools are built into the setup script, so no second download is needed.
 

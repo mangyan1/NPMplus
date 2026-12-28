@@ -16,7 +16,7 @@ their totals need not match these observations.
 | AppSec response errors | Transport errors or AppSec responses other than 200/403. |
 | Checks without an AppSec response | AppSec checks that returned before reaching the response observation, such as unreadable-body handling. |
 | HTTP ban actions | Calls to nginx's CrowdSec ban plugin across managed proxy hosts. Includes AppSec policy bans and decision-based bans. |
-| Challenge actions | Calls to CrowdSec captcha/challenge plugins. Does not count Anubis challenges. |
+| Challenge actions | Calls to CrowdSec captcha/challenge plugins.  |
 | IPv4 host / forwarded packets dropped | Increases in the installer-managed CrowdSec blacklist DROP/REJECT rule counters on INPUT / FORWARD, respectively. |
 | Host firewall evidence | Timestamped service-active and required-rule-presence observations. This does not test LAPI synchronization, every firewall path, or continuous protection. |
 
