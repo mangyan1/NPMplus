@@ -21,7 +21,7 @@
 		"express-rate-limit": "8.7.0",
 		"jsonwebtoken": "9.0.3",
 		"knex": "3.3.0",
-		"liquidjs": "10.29.0",
+		"liquidjs": "10.31.2",
 		"lodash": "4.18.1",
 		"multer": "2.5.0",
 		"mysql2": "3.25.0",
@@ -33,7 +33,7 @@
 		"undici": "8.12.3"
 	},
 	"devDependencies": {
-		"@apidevtools/swagger-parser": "13.1.0",
+		"@apidevtools/swagger-parser": "13.1.1",
 		"@biomejs/biome": "2.6.6",
 		"playwright": "1.59.1"
 	}
