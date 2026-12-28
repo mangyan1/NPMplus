@@ -1476,7 +1476,11 @@ check(
 	"mode modal marks the running mode as current",
 	(await modeModal.getByText("current", { exact: true }).count()) === 1,
 );
-check("uninstalled modes are offered disabled with a reason", !(await modeModal.getByLabel(/Permissive/u).isEnabled()));
+check(
+	"uninstalled modes stay selectable and state the bundle is fetched on apply",
+	(await modeModal.getByLabel(/Permissive/u).isEnabled()) &&
+		(await modeModal.getByText("bundle is fetched automatically when you apply").count()) >= 1,
+);
 check(
 	"Apply is disabled before a different mode is picked",
 	!(await modeModal.getByRole("button", { name: /^Apply/u }).isEnabled()),
