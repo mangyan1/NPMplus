@@ -5,12 +5,11 @@ import path from "node:path";
 import it from "node:test";
 import knex from "knex";
 import db from "../db.js";
-import { hostCoverage } from "../internal/anubis-reporting.js";
 import { migrateUp } from "../migrate.js";
 import ProxyHost from "../models/proxy_host.js";
 import { root } from "./helpers/environment.js";
 
-it("a populated fork database keeps ordered location ACLs, Anubis coverage and a restorable legacy snapshot", async (t) => {
+it("a populated fork database keeps ordered location ACLs and a restorable legacy snapshot", async (t) => {
 	const files = (await readdir(new URL("../migrations/", import.meta.url)))
 		.filter(
 			(name) => name.endsWith(".js") && (name < "20261008000000" || name === "20261402145603_http3_support.js"),
@@ -43,7 +42,7 @@ it("a populated fork database keeps ordered location ACLs, Anubis coverage and a
 		{
 			id: 7,
 			path: "/private",
-			npmplus_auth_request: "anubis",
+			npmplus_auth_request: "tinyauth",
 			npmplus_access_list_type: "custom",
 			npmplus_access_list_ids: [12, 11],
 			forward_host: "origin.example.test",
@@ -67,7 +66,7 @@ it("a populated fork database keeps ordered location ACLs, Anubis coverage and a
 		forward_port: 8080,
 		meta: "{}",
 		locations: JSON.stringify(locations),
-		npmplus_auth_request: "anubis",
+		npmplus_auth_request: "tinyauth",
 		npmplus_access_list_type: "custom",
 		npmplus_access_list_ids: "[11]",
 	});
@@ -105,14 +104,6 @@ it("a populated fork database keeps ordered location ACLs, Anubis coverage and a
 	);
 	assert.equal(await db()("user").where({ id: 2 }).first(), undefined);
 	assert.equal(await db()("auth").where({ user_id: 2 }).first(), undefined);
-	const coverage = await hostCoverage();
-	assert.deepEqual(
-		coverage.items[0].locations.map(({ path: locationPath, anubis }) => [locationPath, anubis]),
-		[
-			["/private", true],
-			["/inherit", true],
-		],
-	);
 	await migrateUp();
 	assert.equal(
 		await db()("npmplus_location")

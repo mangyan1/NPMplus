@@ -1,4 +1,4 @@
-import { canonicalIp } from "../../internal/anubis-reporting.js";
+import { canonicalIp } from "../../internal/ip.js";
 import { lapiFetch, lapiMachineFetch, readCrowdsecJson } from "../../internal/crowdsec.js";
 import { readAttackerCatalog } from "../../internal/crowdsec-attackers.js";
 import { scanAlertHistory } from "../../internal/crowdsec-history.js";

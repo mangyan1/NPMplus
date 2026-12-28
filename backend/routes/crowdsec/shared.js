@@ -70,9 +70,6 @@ const CROWDSEC_METRICS_URL = (() => {
 		return null;
 	}
 })();
-const ANUBIS_UPSTREAM = process.env.AUTH_REQUEST_ANUBIS_UPSTREAM || "";
-const ANUBIS_TIMEOUT_MS = 3000;
-const HONEYPOT_SCENARIO = "anubis-honeypot";
 
 const requireAdmin = (res) => {
 	// can() is synchronous in the merged permission model; canAdmin throws
@@ -171,8 +168,6 @@ const attackSpike = (buckets) => {
 };
 
 export {
-	ANUBIS_TIMEOUT_MS,
-	ANUBIS_UPSTREAM,
 	activityBuckets,
 	alertTime,
 	attackSpike,
@@ -187,7 +182,6 @@ export {
 	HISTORY_PAGE_SIZE_MAX,
 	HISTORY_WINDOW_HOURS_DEFAULT,
 	HISTORY_WINDOW_HOURS_MAX,
-	HONEYPOT_SCENARIO,
 	INSIGHTS_ALERT_LIMIT,
 	INSIGHTS_FALLBACK_ALERT_LIMIT,
 	INSIGHTS_FALLBACK_MAX_RESPONSE_BYTES,

@@ -122,12 +122,6 @@ check(
 	decisions.status === 503 && decisions.json?.error?.message === "crowdsec.not-wired",
 	JSON.stringify(decisions),
 );
-const anubis = await request("GET", "/api/crowdsec/anubis");
-check(
-	"anubis health stays visible without an upstream",
-	anubis.status === 200 && anubis.json?.configured === false,
-	JSON.stringify(anubis),
-);
 const metrics = await request("GET", "/api/crowdsec/metrics");
 check(
 	"crowdsec metrics report the unconfigured state",

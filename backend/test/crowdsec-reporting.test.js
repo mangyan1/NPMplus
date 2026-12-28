@@ -146,19 +146,14 @@ it("rolling activity buckets include the oldest part of a one-hour window", asyn
 	);
 });
 
-it("local and honeypot counts exclude simulations and surface count and row caps separately", async (t) => {
+it("insights local active decisions exclude simulated bans", async (t) => {
 	fixture(t, {
 		decisions: Array.from({ length: 60 }, (_, i) =>
-			decision(i + 1, { scenario: "anubis-honeypot", simulated: i === 0 }),
+			decision(i + 1, { simulated: i === 0 }),
 		),
 	});
-	const anubis = await request("/anubis");
-	assert.equal(anubis.honeypot.activeCount, 59);
-	assert.equal(anubis.honeypot.truncated, false);
-	assert.equal(anubis.honeypot.itemsTruncated, true);
-	assert.equal(anubis.honeypot.items.length, 25);
 	const insights = await request("/insights");
-	assert.equal(insights.local_active_decisions, 0);
+	assert.equal(insights.local_active_decisions, 59);
 });
 
 it("a successful HTTP response without CrowdSec metrics is unavailable, not healthy", async (t) => {

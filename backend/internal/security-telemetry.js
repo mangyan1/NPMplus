@@ -3,7 +3,6 @@ import http from "node:http";
 import db from "../db.js";
 import { clearOutage, global as logger, reportOutage } from "../logger.js";
 import ProxyHost from "../models/proxy_host.js";
-import { collectAnubis } from "./anubis-reporting.js";
 
 const BUCKET = 300_000;
 const RETENTION = 7 * 24 * 3600_000;
@@ -253,7 +252,6 @@ const collect = async () => {
 	if (running) return;
 	running = true;
 	try {
-		await collectAnubis();
 		for (const [source, read] of [
 			["nginx", readNginx],
 			["firewall", readFirewall],

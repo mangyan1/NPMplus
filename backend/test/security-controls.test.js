@@ -137,11 +137,11 @@ it("the nginxAccessRule filter drops addresses carrying nginx syntax", async () 
 it("auth-request upstreams must be a bare scheme://host:port", () => {
 	// the same shape envs.sh enforces for AUTH_REQUEST_*_UPSTREAM; anything
 	// else must be treated as absent when picking the effective upstream
-	assert.equal(utils.isValidAuthRequestUpstream("https://anubis:8923"), true);
+	assert.equal(utils.isValidAuthRequestUpstream("https://tinyauth:8923"), true);
 	assert.equal(utils.isValidAuthRequestUpstream("http://127.0.0.1:80"), true);
 	assert.equal(utils.isValidAuthRequestUpstream("https://[2001:db8::1]:443"), true);
 	assert.equal(utils.isValidAuthRequestUpstream(""), false);
-	assert.equal(utils.isValidAuthRequestUpstream("https://anubis:8923/path"), false);
+	assert.equal(utils.isValidAuthRequestUpstream("https://tinyauth:8923/path"), false);
 	assert.equal(
 		utils.isValidAuthRequestUpstream(
 			"https://127.0.0.2:443;\n}\nserver { listen 80; }\nupstream z {\nserver 127.0.0.1:80;\n#:443",

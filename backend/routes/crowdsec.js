@@ -1,6 +1,5 @@
 import express from "express";
 import { registerAlerts } from "./crowdsec/alerts.js";
-import { registerAnubis } from "./crowdsec/anubis.js";
 import { registerAttackers } from "./crowdsec/attackers.js";
 import { registerBotMode } from "./crowdsec/bot-mode.js";
 import { registerCrs } from "./crowdsec/crs.js";
@@ -10,7 +9,6 @@ import { registerLogs } from "./crowdsec/logs.js";
 
 const router = express.Router({ caseSensitive: true, strict: true, mergeParams: true });
 
-registerAnubis(router);
 registerBotMode(router);
 registerLogs(router);
 registerCrs(router);

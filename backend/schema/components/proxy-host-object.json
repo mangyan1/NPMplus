@@ -113,7 +113,6 @@
 			"type": "string",
 			"enum": [
 				"none",
-				"anubis",
 				"tinyauth",
 				"oauth2proxy",
 				"voidauth",
@@ -129,7 +128,7 @@
 			"type": "string",
 			"pattern": "^(https?://(([^\\s/:]+|\\[[0-9a-fA-F:]+\\]):[0-9]+|up_[0-9]+))?$",
 			"maxLength": 255,
-			"example": "https://anubis:8923"
+			"example": "https://tinyauth:8923"
 		},
 		"advanced_config": {
 			"type": "string",
@@ -251,7 +250,6 @@
 						"enum": [
 							"global",
 							"none",
-							"anubis",
 							"tinyauth",
 							"oauth2proxy",
 							"voidauth",

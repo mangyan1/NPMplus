@@ -37,7 +37,7 @@ const decisions = [
 		value: "203.0.113.9",
 		type: "ban",
 		origin: "cscli",
-		scenario: "anubis-honeypot",
+		scenario: "crowdsecurity/http-probing",
 		duration: "24h",
 		until: in3d,
 		simulated: false,
@@ -168,15 +168,6 @@ const server = http.createServer((req, res) => {
 
 		if (url.pathname === "/v1/decisions" && req.method === "GET") {
 			if (req.headers["x-api-key"] !== BOUNCER_KEY) return send(403, { message: "bad bouncer key" });
-			// the anubis endpoint filters by scenario; emulate the lapi's
-			// scenarios_containing filter so both routes see realistic shapes
-			const scenarios = url.searchParams.get("scenarios_containing");
-			if (scenarios) {
-				return send(
-					200,
-					decisions.filter((d) => d.scenario.includes(scenarios)),
-				);
-			}
 			const origins = url.searchParams
 				.get("origins")
 				?.split(",")

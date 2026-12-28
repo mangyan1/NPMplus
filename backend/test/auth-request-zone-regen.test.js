@@ -8,7 +8,7 @@ import os from "node:os";
 import it from "node:test";
 import internalNginx from "../internal/nginx.js";
 
-const envVarPattern = /AUTH_REQUEST_ANUBIS_UPSTREAM/u;
+const envVarPattern = /AUTH_REQUEST_TINYAUTH_UPSTREAM/u;
 const guardPattern = /auth-request provider/u;
 
 const fixture = (overrides = {}) => ({
@@ -23,7 +23,7 @@ const fixture = (overrides = {}) => ({
 	domain_names: ["qa.example.test"],
 	certificate_id: 1,
 	ssl_forced: 0,
-	npmplus_auth_request: "anubis",
+	npmplus_auth_request: "tinyauth",
 	npmplus_auth_request_upstream: "",
 	npmplus_access_list_type: "public",
 	...overrides,
@@ -40,7 +40,7 @@ const withoutEnv = async (name, fn) => {
 };
 
 it("fails loudly for a host-level auth_request host with no locations and no upstream (issue #163)", async () => {
-	await withoutEnv("AUTH_REQUEST_ANUBIS_UPSTREAM", async () => {
+	await withoutEnv("AUTH_REQUEST_TINYAUTH_UPSTREAM", async () => {
 		await assert.rejects(internalNginx.generateConfig("proxy_host", fixture()), (err) => {
 			assert.match(String(err.message), envVarPattern);
 			return true;
@@ -49,7 +49,7 @@ it("fails loudly for a host-level auth_request host with no locations and no ups
 });
 
 it("fails loudly when locations is an empty array and no upstream resolves (issue #163)", async () => {
-	await withoutEnv("AUTH_REQUEST_ANUBIS_UPSTREAM", async () => {
+	await withoutEnv("AUTH_REQUEST_TINYAUTH_UPSTREAM", async () => {
 		await assert.rejects(internalNginx.generateConfig("proxy_host", fixture({ locations: [] })), (err) => {
 			assert.match(String(err.message), envVarPattern);
 			return true;
@@ -69,10 +69,10 @@ it("hosts without auth_request are not affected by the guard (reaches rendering)
 it("computes the auth-request zone size without the locations relation (issue #163)", {
 	skip: os.name !== "posix",
 }, async () => {
-	const saved = process.env.AUTH_REQUEST_ANUBIS_UPSTREAM;
-	process.env.AUTH_REQUEST_ANUBIS_UPSTREAM = "http:/...923";
+	const saved = process.env.AUTH_REQUEST_TINYAUTH_UPSTREAM;
+	process.env.AUTH_REQUEST_TINYAUTH_UPSTREAM = "http:/...923";
 	try {
-		// no forward_scheme/upstream rendering needed; the anubis zone must be
+		// no forward_scheme/upstream rendering needed; the tinyauth zone must be
 		// derived purely from the env fallback even with locations undefined
 		const host = fixture({ locations: undefined });
 		// reach the context without touching the filesystem: the call may still
@@ -80,7 +80,7 @@ it("computes the auth-request zone size without the locations relation (issue #1
 		const err = await internalNginx.generateConfig("proxy_host", host).catch((e) => e);
 		assert.doesNotMatch(String(err?.message ?? ""), guardPattern);
 	} finally {
-		if (saved === undefined) delete process.env.AUTH_REQUEST_ANUBIS_UPSTREAM;
-		else process.env.AUTH_REQUEST_ANUBIS_UPSTREAM = saved;
+		if (saved === undefined) delete process.env.AUTH_REQUEST_TINYAUTH_UPSTREAM;
+		else process.env.AUTH_REQUEST_TINYAUTH_UPSTREAM = saved;
 	}
 });

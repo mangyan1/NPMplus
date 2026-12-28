@@ -419,7 +419,7 @@ const isAttackAlert = (alert) =>
 	alert.scenario !== "manual/web-ui" &&
 	!MANUAL_SCENARIO_RE.test(alert.scenario) &&
 	!["capi", "papi"].includes(alert.kind) &&
-	(alert.kind !== "cscli" || alert.scenario === "anubis-honeypot");
+	alert.kind !== "cscli";
 const coordinate = (value, limit) => {
 	const number = optionalFiniteNumber(value);
 	return number !== null && Math.abs(number) <= limit ? number : null;

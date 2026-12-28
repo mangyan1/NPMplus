@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canonicalIp } from "./anubis-reporting.js";
+import { canonicalIp } from "./ip.js";
 import { publicError } from "./crowdsec.js";
 import { scanAlertHistory } from "./crowdsec-history.js";
 

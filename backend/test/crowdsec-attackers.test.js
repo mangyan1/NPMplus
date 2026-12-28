@@ -18,7 +18,6 @@ it("upstream alert kinds exclude custom-reason manual bans and remote intelligen
 		const [item] = normalizeCrowdsecAlerts([{ id: 1, kind, scenario: "custom reason" }]);
 		assert.equal(isAttackAlert(item), false);
 	}
-	assert.equal(isAttackAlert({ scenario: "anubis-honeypot", kind: "cscli" }), true);
 	assert.equal(isAttackAlert({ scenario: "manual 'ban' from 'localhost'" }), false);
 	assert.equal(isAttackAlert({ scenario: "crowdsecurity/http-probing", kind: "crowdsec" }), true);
 });

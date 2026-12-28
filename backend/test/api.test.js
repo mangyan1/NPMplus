@@ -650,7 +650,7 @@ it("a delegated manager cannot inject nginx syntax through the auth-request upst
 			forward_scheme: "http",
 			forward_host: "127.0.0.1",
 			forward_port: 8080,
-			npmplus_auth_request: "anubis",
+			npmplus_auth_request: "tinyauth",
 			// escapes the upstream block and appends a filesystem-serving
 			// server{} while keeping every derived render site parseable
 			npmplus_auth_request_upstream:
@@ -672,7 +672,7 @@ it("a conforming auth-request upstream is accepted", {
 			forward_scheme: "http",
 			forward_host: "127.0.0.1",
 			forward_port: 8080,
-			npmplus_auth_request: "anubis",
+			npmplus_auth_request: "tinyauth",
 			npmplus_auth_request_upstream: "https://127.0.0.1:8923",
 		},
 	});
@@ -703,7 +703,7 @@ it("stored nginx-syntax payloads are neutralized when configs regenerate", {
 			forward_port: 8080,
 			npmplus_access_list_type: "custom",
 			npmplus_access_list_ids: [acl.body.id],
-			npmplus_auth_request: "anubis",
+			npmplus_auth_request: "tinyauth",
 			npmplus_auth_request_upstream: "https://127.0.0.1:8923",
 		},
 	});
@@ -742,7 +742,7 @@ it("stored nginx-syntax payloads are neutralized when configs regenerate", {
 		cookie: adminCookie,
 		body: {
 			forward_port: 8081,
-			npmplus_auth_request: "anubis",
+			npmplus_auth_request: "tinyauth",
 			npmplus_auth_request_upstream: "http://127.0.0.1:8923",
 		},
 	});
@@ -968,19 +968,8 @@ it("crowdsec manual-ban validation fires before the LAPI is contacted", async ()
 	assert.equal(res.body.error.message, "crowdsec.invalid-ban-input");
 });
 
-it("Anubis reporting retains admin authorization and unknown metrics before collection", async () => {
-	assert.equal((await api("GET", "/api/crowdsec/anubis-report")).status, 403);
-	assert.equal((await api("GET", "/api/crowdsec/anubis-report", { cookie: peonCookie })).status, 403);
-	const report = await api("GET", "/api/crowdsec/anubis-report?window=1", { cookie: adminCookie });
-	assert.equal(report.status, 200, report.text);
-	assert.equal(report.body.metrics.status, "unavailable");
-	assert.equal(report.body.metrics.totals.issued, null);
-	assert.equal(report.body.ledger.total, 0);
-});
-
 it("crowdsec reads degrade to a stable not-wired error without a LAPI key", async () => {
-	// key-auth reads and machine-token reads report distinct wiring states,
-	// while the anubis view degrades per-probe instead of failing
+	// key-auth reads and machine-token reads report distinct wiring states
 	const expectations = [
 		["/api/crowdsec/decisions", 503, "crowdsec.not-wired"],
 		["/api/crowdsec/insights", 503, "crowdsec.not-wired-machine"],
@@ -990,11 +979,6 @@ it("crowdsec reads degrade to a stable not-wired error without a LAPI key", asyn
 		assert.equal(res.status, status, `${path}: ${res.text}`);
 		assert.equal(res.body.error.message, expected, `${path}: ${res.text}`);
 	}
-	const anubis = await api("GET", "/api/crowdsec/anubis", { cookie: adminCookie });
-	assert.equal(anubis.status, 200, anubis.text);
-	assert.equal(anubis.body.configured, false);
-	assert.equal(anubis.body.honeypot.decisionsAvailable, false);
-	assert.equal(anubis.body.honeypot.status, "disabled");
 });
 
 // --- gravatar avatar contract ---

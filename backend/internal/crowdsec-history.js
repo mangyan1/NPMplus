@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { filterCrowdsecAlerts, isAttackAlert, normalizeCrowdsecAlerts } from "../lib/crowdsec-contract.js";
-import { canonicalIp } from "./anubis-reporting.js";
+import { canonicalIp } from "./ip.js";
 import { lapiMachineFetch, publicError, readCrowdsecJson } from "./crowdsec.js";
 
 const secret = randomBytes(32);

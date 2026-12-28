@@ -19,7 +19,6 @@ import {
 	alertTime,
 	attackSpike,
 	CROWDSEC_METRICS_URL,
-	HONEYPOT_SCENARIO,
 	INSIGHTS_ALERT_LIMIT,
 	INSIGHTS_WINDOW_HOURS,
 	INSIGHTS_WINDOW_OPTIONS,
@@ -109,14 +108,12 @@ export function registerInsights(router) {
 			const activity = activityBuckets(alerts, windowHours, now);
 			const decisions =
 				decisionPayload === null ? null : readContract(normalizeCrowdsecDecisions, decisionPayload, "insights");
-			// honeypot bans arrive as origin "cscli" but get their own dashboard card;
-			// keep them out of the local active-bans figure so the two never double-count
 			const localDecisions =
 				decisions === null
 					? null
 					: decisions
 							.slice(0, LAPI_PAGE_MAX_ITEMS)
-							.filter((decision) => decision.scenario !== HONEYPOT_SCENARIO && !decision.simulated);
+							.filter((decision) => !decision.simulated);
 			const activeDecisions = localDecisions === null ? null : localDecisions.length;
 			const decisionsTruncated = decisions !== null && decisions.length > LAPI_PAGE_MAX_ITEMS;
 			// a full sample means the buckets only cover the newest tail of the window,
