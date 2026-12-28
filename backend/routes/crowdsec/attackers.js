@@ -1,7 +1,7 @@
-import { canonicalIp } from "../../internal/ip.js";
 import { lapiFetch, lapiMachineFetch, readCrowdsecJson } from "../../internal/crowdsec.js";
 import { readAttackerCatalog } from "../../internal/crowdsec-attackers.js";
 import { scanAlertHistory } from "../../internal/crowdsec-history.js";
+import { canonicalIp } from "../../internal/ip.js";
 import {
 	isAttackAlert,
 	normalizeCrowdsecAlerts,

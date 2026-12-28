@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { canonicalIp } from "./ip.js";
 import { publicError } from "./crowdsec.js";
 import { scanAlertHistory } from "./crowdsec-history.js";
+import { canonicalIp } from "./ip.js";
 
 // Short-lived, bounded summaries only; LAPI remains the history source of truth.
 export const createAttackerCatalog = (scan = scanAlertHistory) => {

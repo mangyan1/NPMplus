@@ -157,7 +157,9 @@ const server = http.createServer((req, res) => {
 	const record = { method: req.method, path: url.pathname, query: url.searchParams.toString() };
 
 	let body = "";
-	req.on("data", (c) => (body += c));
+	req.on("data", (c) => {
+		body += c;
+	});
 	req.on("end", () => {
 		const send = (code, data) => {
 			record.status = code;

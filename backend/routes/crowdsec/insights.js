@@ -111,9 +111,7 @@ export function registerInsights(router) {
 			const localDecisions =
 				decisions === null
 					? null
-					: decisions
-							.slice(0, LAPI_PAGE_MAX_ITEMS)
-							.filter((decision) => !decision.simulated);
+					: decisions.slice(0, LAPI_PAGE_MAX_ITEMS).filter((decision) => !decision.simulated);
 			const activeDecisions = localDecisions === null ? null : localDecisions.length;
 			const decisionsTruncated = decisions !== null && decisions.length > LAPI_PAGE_MAX_ITEMS;
 			// a full sample means the buckets only cover the newest tail of the window,

@@ -148,9 +148,7 @@ it("rolling activity buckets include the oldest part of a one-hour window", asyn
 
 it("insights local active decisions exclude simulated bans", async (t) => {
 	fixture(t, {
-		decisions: Array.from({ length: 60 }, (_, i) =>
-			decision(i + 1, { simulated: i === 0 }),
-		),
+		decisions: Array.from({ length: 60 }, (_, i) => decision(i + 1, { simulated: i === 0 })),
 	});
 	const insights = await request("/insights");
 	assert.equal(insights.local_active_decisions, 59);

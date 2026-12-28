@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { filterCrowdsecAlerts, isAttackAlert, normalizeCrowdsecAlerts } from "../lib/crowdsec-contract.js";
-import { canonicalIp } from "./ip.js";
 import { lapiMachineFetch, publicError, readCrowdsecJson } from "./crowdsec.js";
+import { canonicalIp } from "./ip.js";
 
 const secret = randomBytes(32);
 const sign = (text) => createHmac("sha256", secret).update(text).digest("base64url");
