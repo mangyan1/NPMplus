@@ -11,7 +11,7 @@ set -euo pipefail
 
 # bump this on every meaningful change - the script compares it against the
 # copy on github at startup and tells the operator when theirs is stale
-SCRIPT_VERSION="1.88"
+SCRIPT_VERSION="1.89"
 
 DATA_DIR="/opt/npmplus"
 CROWDSEC_DIR="/opt/crowdsec"
@@ -3807,7 +3807,7 @@ if [[ -s "$DATA_DIR/setup-npmplus.sh" ]]; then
 	chmod 700 "$DATA_DIR/setup-npmplus.sh"
 	write_root_file /usr/local/bin/npmplus-safe-update 700 <<'EOF'
 #!/bin/bash
-# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11
+# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=12
 # monthly npmplus update with a safety net: snapshots the running state,
 # runs the update, health-checks it, and reverts to the snapshot on failure
 set -euo pipefail
@@ -3871,7 +3871,17 @@ retire_anubis() {
 	fi
 	rm -f /etc/cron.d/anubis-honeypot /etc/cron.d/npmplus-collect-anubis
 	rm -f /usr/local/bin/anubis-honeypot-ban /usr/local/bin/npmplus-collect-anubis
-	rm -rf /opt/anubis-data
+	if [[ -e /opt/anubis-data ]]; then
+		# The pre-retirement npmplus container bind-mounts a directory inside
+		# here. Removing it now keeps the snapshot and rollback Anubis-free,
+		# but Docker recreates the host path from the OLD container spec when
+		# that container is stopped/started during the update window, so flag
+		# it: the post-health step removes any recreation for good once the
+		# stack runs the new, mount-free Compose. Never fail the update over
+		# legacy data hygiene.
+		rm -rf /opt/anubis-data || log "note: could not remove /opt/anubis-data during retirement; the post-update step retries"
+		ANUBIS_DATA_PENDING=1
+	fi
 	rm -f /opt/anubis.yaml
 	return 0
 }
@@ -4430,6 +4440,13 @@ done
 [[ "$health_ready" == "true" ]]
 update_complete=true
 log "update healthy - last good snapshot kept in $BACKUP"
+if [[ "${ANUBIS_DATA_PENDING:-}" == "1" && -e /opt/anubis-data ]]; then
+	if rm -rf /opt/anubis-data; then
+		log "removed the legacy Anubis data directory recreated by the pre-retirement container's mount"
+	else
+		log "note: /opt/anubis-data survived the update; the next update retries its removal"
+	fi
+fi
 EOF
 	printf '37 4 1 * * root /usr/local/bin/npmplus-safe-update >>/var/log/npmplus-update.log 2>&1\n' >/etc/cron.d/npmplus-safe-update
 	chmod 644 /etc/cron.d/npmplus-safe-update
@@ -4906,7 +4923,7 @@ if [[ "${1:-}" == "--update" ]]; then
 		# overwrite themselves in place during a nested tooling refresh. Replace
 		# them before delegation; this also repairs a missing execute bit.
 		if [[ ! -x /usr/local/bin/npmplus-safe-update ]] || \
-			! grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11' /usr/local/bin/npmplus-safe-update; then
+			! grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=12' /usr/local/bin/npmplus-safe-update; then
 			install_host_tooling
 		fi
 		# Docker can snapshot an empty host resolv.conf into this host-networked

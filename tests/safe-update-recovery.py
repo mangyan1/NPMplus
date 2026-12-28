@@ -136,6 +136,7 @@ import os, sqlite3
 with sqlite3.connect(os.environ['FIXTURE_ROOT'] + '/opt/npmplus/npmplus/database.sqlite') as db:
     db.execute("insert into records values ('updated')")
 PY
+  [[ -z "${ANUBIS_RESURRECT:-}" ]] || mkdir -p "$FIXTURE_ROOT/opt/anubis-data/anubis"
   exit 0
 fi
 printf '# changed by failed update\n' >>"$FIXTURE_ROOT/opt/npmplus/compose.yaml"
@@ -413,6 +414,52 @@ fi
         calls = (self.root / "docker.calls").read_text()
         self.assertEqual(calls.count(" down\n"), 1, calls)
 
+
+    def test_legacy_anubis_data_recreated_during_update_is_removed_after_health(self):
+        # A pre-retirement container bind-mounts a directory inside
+        # /opt/anubis-data; Docker recreates the host path from its old
+        # container spec when that container is (re)started during the
+        # update window. Retirement removes the data pre-snapshot, and the
+        # wrapper must re-remove any recreation after the healthy verdict so
+        # the legacy path never survives a transition update.
+        data = self.root / "opt/anubis-data/anubis"
+        data.mkdir(parents=True)
+        (data / "honeypot.log").write_text("legacy")
+        code, output = self.run_wrapper("success", env_extra={"ANUBIS_RESURRECT": "1"})
+        self.assertEqual(code, 0, output)
+        self.assertIn("removed the legacy Anubis data directory", output)
+        self.assertFalse((self.root / "opt/anubis-data").exists())
+
+    def test_anubis_data_removal_failure_never_fails_the_update(self):
+        # Legacy-data hygiene is best-effort: an rm that cannot remove the
+        # directory (exotic filesystem error) must not abort the update. The
+        # wrapper notes the failure, retries after the healthy verdict, and
+        # still exits 0.
+        self.write_tool("rm", """#!/bin/bash
+for arg in "$@"; do
+  [[ "$arg" == */anubis-data ]] && exit 1
+done
+exec /bin/rm "$@"
+""")
+        data = self.root / "opt/anubis-data/anubis"
+        data.mkdir(parents=True)
+        code, output = self.run_wrapper("success")
+        self.assertEqual(code, 0, output)
+        self.assertIn("could not remove", output)
+        self.assertIn("the post-update step retries", output)
+        self.assertIn("survived the update", output)
+        self.assertTrue((self.root / "opt/anubis-data").exists())
+
+    def test_clean_install_never_logs_legacy_anubis_data_handling(self):
+        # No legacy data directory: retirement stays silent about it - no
+        # notes, no retries, nothing recreated. Regression guard for the
+        # post-health retry (green by design; reddens if noise is added).
+        code, output = self.run_wrapper("success")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("could not remove", output)
+        self.assertNotIn("survived the update", output)
+        self.assertNotIn("removed the legacy Anubis data directory", output)
+        self.assertFalse((self.root / "opt/anubis-data").exists())
 
 if __name__ == "__main__":
     unittest.main()

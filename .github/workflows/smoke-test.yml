@@ -373,7 +373,7 @@ jobs:
           # reboot failure: Docker preserved an empty resolver file in the
           # existing host-networked container. The downloaded current script
           # must repair both before entering the transactional update.
-          sudo sed -i 's/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=3/' /usr/local/bin/npmplus-safe-update
+          sudo sed -i 's/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=12/NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=3/' /usr/local/bin/npmplus-safe-update
           sudo chmod 0644 /opt/npmplus/setup-npmplus.sh
           for _ in $(seq 1 30); do
             health="$(sudo docker inspect --format '{{.State.Health.Status}}' npmplus)"
@@ -434,7 +434,7 @@ jobs:
           # execve of the same 0700 file works. The contract is "root-executable
           # and private", which is exactly mode 700.
           test "$(sudo stat -c '%a' /opt/npmplus/setup-npmplus.sh)" = 700
-          sudo grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=11' /usr/local/bin/npmplus-safe-update
+          sudo grep -qx '# NPMPLUS_SAFE_UPDATE_WRAPPER_VERSION=12' /usr/local/bin/npmplus-safe-update
           sudo test -f /var/backups/npmplus-last-good/override.yaml
           sudo docker exec npmplus awk '$1 == "nameserver" && $2 != "" { found=1; exit } END { exit !found }' /etc/resolv.conf
           test "$(sudo docker inspect --format '{{.Image}}' npmplus)" != \
@@ -693,6 +693,7 @@ jobs:
         if: matrix.name == 'defaults'
         run: |
           python3 tests/installer-recovery.py
+          python3 tests/safe-update-recovery.py
           python3 tests/bot-mode.py
           sudo env NPMPLUS_TEST_NODE_IMAGE="$(sudo docker inspect -f '{{.Config.Image}}' npmplus)" python3 tests/host-detection.py
       - name: uninstall removes protected-start and origin-lock state
