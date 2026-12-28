@@ -23,7 +23,6 @@ frontend/dist
 security_*_report.md
 docs/*security-review*.md
 docs/*security-report*.md
-docs/anubis-nginx-review-*.md
 docs/codebase-review-*.md
 docs/security-dashboard-review-*.md
 output
@@ -37,7 +36,6 @@ backend/.smoke
 **/.env.*
 data
 letsencrypt
-anubis-data
 crowdsec-data
 compose.override.yaml
 compose.override.yml

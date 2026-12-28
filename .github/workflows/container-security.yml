@@ -18,53 +18,23 @@ jobs:
     permissions:
       contents: read
     outputs:
-      anubis_image: ${{ steps.anubis.outputs.image }}
       npmplus: ${{ steps.stack.outputs.npmplus }}
       caddy: ${{ steps.stack.outputs.caddy }}
       crowdsec: ${{ steps.stack.outputs.crowdsec }}
-      anubis: ${{ steps.stack.outputs.anubis }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Resolve latest stable Anubis release
-        id: anubis
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="$(curl -fsSL \
-            -H 'Accept: application/vnd.github+json' \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H 'X-GitHub-Api-Version: 2022-11-28' \
-            https://api.github.com/repos/TecharoHQ/anubis/releases/latest | jq -er '.tag_name')"
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Unexpected Anubis release tag: $tag" >&2
-            exit 1
-          fi
-          echo "image=ghcr.io/techarohq/anubis:$tag" >> "$GITHUB_OUTPUT"
-          built_version="$(sed -n 's/^ARG ANUBIS_VERSION=\(v[0-9.]*\)-mangyan1\.security\..*/\1/p' security-images/anubis/Dockerfile)"
-          test "$built_version" = "$tag" || {
-            echo "Rebuild the patched Anubis image for latest stable $tag (currently $built_version)" >&2
-            exit 1
-          }
-          echo "version=$tag" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4.4.1
       - name: Resolve exact deployed-stack channels
         id: stack
         env:
           OWNER: ${{ github.repository_owner }}
-          ANUBIS_VERSION: ${{ steps.anubis.outputs.version }}
         run: |
-          for spec in npmplus:develop caddy:caddy crowdsec:crowdsec anubis:anubis; do
+          for spec in npmplus:develop caddy:caddy crowdsec:crowdsec; do
             name="${spec%%:*}"
             ref="ghcr.io/$OWNER/npmplus:${spec#*:}"
             digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er '.digest')"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             echo "$name=$ref@$digest" >> "$GITHUB_OUTPUT"
-            if [ "$name" = anubis ]; then
-              docker pull --platform linux/amd64 "$ref@$digest" >/dev/null
-              version="$(docker image inspect "$ref@$digest" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
-              [[ "$version" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)-mangyan1\.security\.[0-9]+$ ]]
-              test "${BASH_REMATCH[1]}" = "$ANUBIS_VERSION"
-            fi
           done
 
   scan:
@@ -87,10 +57,6 @@ jobs:
             severity: MEDIUM,HIGH,CRITICAL
           - name: crowdsec
             image: ${{ needs.resolve.outputs.crowdsec }}
-            ignore: ""
-            severity: MEDIUM,HIGH,CRITICAL
-          - name: anubis
-            image: ${{ needs.resolve.outputs.anubis }}
             ignore: ""
             severity: MEDIUM,HIGH,CRITICAL
     steps:
@@ -182,8 +148,6 @@ jobs:
         include:
           - name: crowdsec
             image: docker.io/crowdsecurity/crowdsec:latest
-          - name: anubis
-            image: ${{ needs.resolve.outputs.anubis_image }}
     steps:
       - name: Report original upstream images for reassessment
         env:

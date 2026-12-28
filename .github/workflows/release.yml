@@ -72,7 +72,6 @@ jobs:
       contents: read
       packages: read
     outputs:
-      anubis: ${{ steps.images.outputs.anubis }}
       caddy: ${{ steps.images.outputs.caddy }}
       crowdsec: ${{ steps.images.outputs.crowdsec }}
     steps:
@@ -85,31 +84,16 @@ jobs:
           password: ${{ github.token }}
       - name: Resolve exact recommended-stack images
         id: images
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          anubis_tag="$(curl -fsSL \
-            -H 'Accept: application/vnd.github+json' \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H 'X-GitHub-Api-Version: 2022-11-28' \
-            https://api.github.com/repos/TecharoHQ/anubis/releases/latest | jq -er '.tag_name')"
-          [[ "$anubis_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           caddy="ghcr.io/${{ github.repository_owner }}/npmplus:caddy"
           crowdsec="ghcr.io/${{ github.repository_owner }}/npmplus:crowdsec"
-          anubis="ghcr.io/${{ github.repository_owner }}/npmplus:anubis"
-          for spec in "caddy:$caddy" "crowdsec:$crowdsec" "anubis:$anubis"; do
+          for spec in "caddy:$caddy" "crowdsec:$crowdsec"; do
             name="${spec%%:*}"
             ref="${spec#*:}"
             digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er '.digest')"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             echo "$name=$ref@$digest" >> "$GITHUB_OUTPUT"
-            if [ "$name" = anubis ]; then
-              docker pull --platform linux/amd64 "$ref@$digest" >/dev/null
-              version="$(docker image inspect "$ref@$digest" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
-              [[ "$version" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)-mangyan1\.security\.[0-9]+$ ]]
-              test "${BASH_REMATCH[1]}" = "$anubis_tag"
-            fi
           done
 
   build-amd64:
@@ -251,7 +235,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [caddy, crowdsec, anubis]
+        service: [caddy, crowdsec]
         architecture: [amd64, arm64]
     steps:
       - uses: actions/checkout@v7.0.1
@@ -263,7 +247,6 @@ jobs:
           password: ${{ github.token }}
       - name: Scan exact auxiliary image selected by the installer
         env:
-          ANUBIS_REF: ${{ needs.resolve-stack.outputs.anubis }}
           CADDY_REF: ${{ needs.resolve-stack.outputs.caddy }}
           CROWDSEC_REF: ${{ needs.resolve-stack.outputs.crowdsec }}
           PLATFORM: linux/${{ matrix.architecture }}
@@ -271,7 +254,6 @@ jobs:
         run: |
           set -eu
           case "$SERVICE" in
-            anubis) image="$ANUBIS_REF" ;;
             caddy) image="$CADDY_REF" ;;
             crowdsec) image="$CROWDSEC_REF" ;;
           esac
@@ -383,7 +365,6 @@ jobs:
           IMAGE_NAME: ${{ needs.publish-image.outputs.image }}
           PRERELEASE: ${{ needs.validate.outputs.prerelease }}
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-          ANUBIS_IMAGE: ${{ needs.resolve-stack.outputs.anubis }}
           CADDY_IMAGE: ${{ needs.resolve-stack.outputs.caddy }}
           CROWDSEC_IMAGE: ${{ needs.resolve-stack.outputs.crowdsec }}
         run: |
@@ -399,7 +380,6 @@ jobs:
             echo
             echo "- Caddy: \`$CADDY_IMAGE\`"
             echo "- CrowdSec: \`$CROWDSEC_IMAGE\`"
-            echo "- Anubis: \`$ANUBIS_IMAGE\`"
           } >> release-body.md
           release_args=()
           if [ "$PRERELEASE" = true ]; then

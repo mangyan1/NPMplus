@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [anubis, crowdsec]
+        service: [crowdsec]
         architecture: [amd64, arm64]
         include:
           - architecture: amd64
@@ -110,7 +110,7 @@ jobs:
       id-token: write
     strategy:
       matrix:
-        service: [anubis, crowdsec]
+        service: [crowdsec]
     steps:
       - uses: actions/download-artifact@v7.0.0
         with:
