@@ -1074,6 +1074,17 @@ extraction still works). The first monthly cron update after the removal
 runs under a legacy version-10 wrapper and does not retire; the next update
 (or any manual `--update`) does.
 
+Post-review correction (same unshipped change): the final review found two
+defects before anything shipped - the `retire_anubis()` compose-strip awk ate
+a trailing top-level `secrets:` block when the anubis service was the last
+one (caddy off + admin bootstrap on), permanently blocking `--update` on such
+boxes, and the drop migration reset `proxy_host` but not the location-level
+`npmplus_auth_request` enum (locations now reset to `global`, inheriting the
+host, never to an explicit `none`). Both fixed with regression tests before
+any machine could see 1.87; SCRIPT_VERSION re-bumped 1.87 -> 1.88 so the
+develop-raw freshness guard gives any box that caught the intermediate
+content a clean "re-download" notice instead of a same-version hash block.
+
 Historical lines above (v1.62 builds, merge notes, decision records) are kept
 verbatim as the fork's decision log.
 

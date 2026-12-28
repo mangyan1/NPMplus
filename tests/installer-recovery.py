@@ -178,6 +178,46 @@ docker() {
         calls = (self.root / "docker.calls").read_text()
         self.assertNotIn("rm", calls)
         self.assertNotIn("compose", calls)
+
+    def test_retire_anubis_keeps_a_trailing_toplevel_secrets_block_intact(self):
+        # Final-review finding 1: when the anubis service is the LAST service
+        # (caddy disabled + admin bootstrap on), the block after it starts with
+        # column-0 lines - the bootstrap-secrets marker comment and `secrets:`
+        # - which the 2-space-indented exit rule never matched, so the awk ate
+        # the top-level `secrets:` key and orphaned its entries inside the
+        # services: mapping. Any column-0 non-blank line must terminate the
+        # service block, markers included.
+        (self.data / "compose.yaml").write_bytes((
+            "services:\n"
+            "  crowdsec:\n"
+            "    image: crowdsec:test\n"
+            "  anubis:\n"
+            "    container_name: npmplus-anubis\n"
+            '    image: ghcr.io/mangyan1/npmplus:anubis@sha256:' + "0" * 64 + "\n"
+            "    volumes:\n"
+            "      - /opt/anubis.yaml:/etc/anubis/server.conf:ro\n"
+            "# NPMPLUS_BOOTSTRAP_ADMIN_SECRET_BEGIN\n"
+            "secrets:\n"
+            "  npmplus_initial_admin_password:\n"
+            "    file: /run/npmplus-initial-admin-password\n"
+            "# NPMPLUS_BOOTSTRAP_ADMIN_SECRET_END\n"
+        ).encode())
+        result = self.retire(
+            'ANUBIS_CONTAINER_STATE=1\n'
+            'COMPOSE_FILE="/opt/npmplus/compose.yaml"\nretire_anubis\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        remaining = (self.data / "compose.yaml").read_text()
+        self.assertNotIn("anubis", remaining.lower())
+        self.assertIn("crowdsec:", remaining)
+        self.assertIn(
+            "# NPMPLUS_BOOTSTRAP_ADMIN_SECRET_BEGIN\n"
+            "secrets:\n"
+            "  npmplus_initial_admin_password:\n"
+            "    file: /run/npmplus-initial-admin-password\n"
+            "# NPMPLUS_BOOTSTRAP_ADMIN_SECRET_END\n",
+            remaining,
+        )
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="npmplus-recovery-")
         self.addCleanup(self.temp.cleanup)

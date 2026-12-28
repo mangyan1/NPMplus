@@ -307,7 +307,7 @@ NPMplus installs missing Certbot DNS plugins on demand into the running applicat
 
 ## Container vulnerability monitoring
 
-GitHub Actions resolves and scans the exact published NPMplus, Caddy, and CrowdSec image digests selected by the develop installer every day with a digest-pinned Trivy release. Installer 1.87 uses a fork-maintained [CrowdSec](../security-images/crowdsec/README.md) build from immutable stable upstream sources. Both architectures pass native tests, runtime checks, and scans before those auxiliary images are published. Existing release candidates retain their release-specific installer and image choices.
+GitHub Actions resolves and scans the exact published NPMplus, Caddy, and CrowdSec image digests selected by the develop installer every day with a digest-pinned Trivy release. Installer 1.88 uses a fork-maintained [CrowdSec](../security-images/crowdsec/README.md) build from immutable stable upstream sources. Both architectures pass native tests, runtime checks, and scans before those auxiliary images are published. Existing release candidates retain their release-specific installer and image choices.
 
 Medium, high, or critical findings fail the deployed CrowdSec and Caddy gates without exceptions. NPMplus retains its high/critical gate and reviewed packaging-tool baseline in `.trivy/npmplus.yaml`. As reviewed on October 2, 2026, four high-severity exceptions still expire **October 4, 2026**; two medium packaging findings remain visible in the raw report below that gate's threshold. The separately installed Certbot urllib3 is patched, while current stable pip still bundles affected dependencies. Runtime DNS-provider plugin installation remains supported.
 
