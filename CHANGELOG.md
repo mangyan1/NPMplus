@@ -4,6 +4,18 @@ All notable changes to the NPMplus Security Fork are documented here. The fork u
 
 ## Unreleased
 
+## v2.17.1-mangyan1.rc.8 - 2026-12-27
+
+Supersedes rc.7: the full-codebase audit fixes, end-to-end selectable bot-challenge modes, the single-row CrowdSec tab strip with phone-flow fix, and CI enforcement of the local-only suites.
+
+- Fixed: full-codebase audit findings across backend, frontend, and installer (6af51771).
+- Fixed: every bot-challenge scoring mode is selectable from the dashboard and applies live; installer key appends are quoted safely (6b86b16a).
+- Fixed: single-row CrowdSec tab strip with explicit bot-mode cooldown copy (d5e44cd4); phone tabs stay in row-major flow (c6bcaa37).
+- Added: CI enforcement of the local-only test suites (dba108b7); the ui-driver follows the selectable-modes contract (3a171925).
+- Changed: installer SCRIPT_VERSION 1.85 -> 1.86 (installer content changed after 1.85 was set).
+
+See the [release notes](.github/release-notes/v2.17.1-mangyan1.rc.8.md) for installation and validation guidance.
+
 ## v2.17.1-mangyan1.rc.7 - 2026-12-27
 
 Supersedes rc.6: the unattended recovery ladder, the dashboard bot-mode selector and on-demand log view, the CrowdSec log-visibility durability campaign, two upstream reconciliations, and the module/dependency refresh.
