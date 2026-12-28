@@ -19,11 +19,19 @@ const up = async (knex) => {
 		.where("npmplus_auth_request", "anubis")
 		.update({ npmplus_auth_request: "none", npmplus_auth_request_upstream: "" });
 
+	// Locations carried the same removed enum value; reset them to 'global'
+	// (inherit the host) rather than 'none' - an explicit location-level 'none'
+	// would silently disable auth on locations of hosts that still use a real
+	// provider.
+	await knex("npmplus_location")
+		.where("npmplus_auth_request", "anubis")
+		.update({ npmplus_auth_request: "global", npmplus_auth_request_upstream: "" });
+
 	// Drop the dead Anubis reporting tables.
 	await knex.schema.dropTableIfExists("anubis_event");
 	await knex.schema.dropTableIfExists("anubis_sample");
 
-	logger.info(`[${migrateName}] proxy_host reset + anubis tables dropped`);
+	logger.info(`[${migrateName}] proxy_host + location reset + anubis tables dropped`);
 };
 
 /**
