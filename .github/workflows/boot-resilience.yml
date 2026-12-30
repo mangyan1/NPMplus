@@ -11,6 +11,7 @@ on:
       - "setup-npmplus.sh"
       - "tests/forbidden-protection.py"
       - "tests/appsec-challenge-csp.py"
+      - "tests/window-exemption.py"
       - ".github/workflows/boot-resilience.yml"
   workflow_dispatch:
 
@@ -36,6 +37,8 @@ jobs:
         run: python3 tests/log-durability.py
       - name: verify the AppSec challenge keeps its own CSP
         run: docker run --rm --network none --entrypoint python3 -v "$PWD":/repo:ro npmplus:ci /repo/tests/appsec-challenge-csp.py
+      - name: verify the window-scoped restart exemption
+        run: docker run --rm --network none --entrypoint python3 -v "$PWD":/repo:ro npmplus:ci /repo/tests/window-exemption.py
       - name: start the stack
         run: |
           mkdir -p /tmp/npmplus-ci-data

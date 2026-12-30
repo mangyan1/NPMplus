@@ -4,6 +4,10 @@ All notable changes to the NPMplus Security Fork are documented here. The fork u
 
 ## Unreleased
 
+- Security: Caddy image - otel OTLP log gRPC/HTTP exporters raised to v0.24.0 and the otel core train to v1.48.0 via xcaddy replaces, clearing CVE-2026-162186/162188 flagged by the scheduled container-security rescan.
+- Security: minimatch floor raised to 11.0.25 in both workspaces, clearing CVE-2026-162207 (75b77c6a).
+- Added: CrowdSec container healthcheck gates on the appsec listener, and the dashboard shows a bot-mode restart countdown banner with a 90-second window estimate (e2866a22, 8bb77024).
+- Added: window-scoped LAN exemption for the appsec fail-closed deny (owner-approved Option C) - while the control daemon reports the bot-mode restart window it signals the nginx bouncer via a flag that expires by age; only LAN clients skip the restart-window deny, every other request stays fail-closed, and there is no standing exemption. Installer SCRIPT_VERSION 1.90 -> 1.91.
 - Removed: Anubis full-stack retirement - backend reporting, auth-request provider, and honeypot surface (4c203f10); frontend monitoring page, status hooks, and provider option (a9805947); installer deployment path, existing-install cleanup on update, rootfs/compose/doctor, docs, and CI security-image build + workflow legs (280fa431, f1a853a0). CrowdSec Bot Detection challenge is now the sole bot-defense layer.
 - Changed: installer SCRIPT_VERSION 1.86 -> 1.89; safe-update wrapper version 10 -> 12 with a pre-snapshot `retire_anubis()` cleanup that stops/removes a legacy `npmplus-anubis` container, its crons, and `/opt/anubis*` data (idempotent; rollback never resurrects it) plus a post-health re-removal of the legacy data directory Docker recreates from the pre-retirement container's mount spec during the update window.
 

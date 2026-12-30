@@ -695,6 +695,7 @@ jobs:
           python3 tests/installer-recovery.py
           python3 tests/safe-update-recovery.py
           python3 tests/bot-mode.py
+          python3 tests/window-flag.py
           sudo env NPMPLUS_TEST_NODE_IMAGE="$(sudo docker inspect -f '{{.Config.Image}}' npmplus)" python3 tests/host-detection.py
       - name: uninstall removes protected-start and origin-lock state
         if: matrix.name == 'defaults'

@@ -11,7 +11,7 @@ set -euo pipefail
 
 # bump this on every meaningful change - the script compares it against the
 # copy on github at startup and tells the operator when theirs is stale
-SCRIPT_VERSION="1.90"
+SCRIPT_VERSION="1.91"
 
 DATA_DIR="/opt/npmplus"
 CROWDSEC_DIR="/opt/crowdsec"
@@ -3066,6 +3066,7 @@ STATE = Path('/var/lib/npmplus/crs-control/state.json')
 LOCK = Path('/run/lock/npmplus-maintenance.lock')
 ACTION = '/usr/local/lib/npmplus-crs-enable'
 SNAPSHOT = Path('/var/lib/npmplus/crs-control/snapshot')
+WINDOW_FLAG = Path('/run/npmplus-crs-control/appsec-window')
 DOCKER = '/usr/bin/docker'
 ALLOWED_STATES = {'idle', 'running', 'enabled', 'failed', 'rollback-failed'}
 SCORING_ENGINE = 'crowdsecurity/appsec-bot-challenge-scoring'
@@ -3348,6 +3349,14 @@ class Control:
             self.state = saved['state'] if saved['state'] in ALLOWED_STATES else 'failed'
             if self.state == 'running':
                 self.state = 'failed'
+                # A window this daemon did not start must not outlive it:
+                # stale 'running' on disk means a crash mid-restart, so clear
+                # the bouncer's window exemption flag too (best-effort; a
+                # missing flag just means no exemption = fail closed).
+                try:
+                    os.unlink(WINDOW_FLAG)
+                except OSError:
+                    pass
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -3360,6 +3369,27 @@ class Control:
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
+        self.sync_window_flag()
+
+    def sync_window_flag(self):
+        # The bouncer's ONLY signal for the window-scoped LAN exemption:
+        # written while and only while the state is 'running', removed on
+        # every other transition. Best-effort both ways -- a missing flag
+        # means no exemption (fail closed) and the bouncer also expires the
+        # flag by age as a safety net for a crashed daemon. fchmod defeats
+        # umask so the container (uid 1000, read-only mount) can read it.
+        try:
+            if self.state == 'running':
+                descriptor = os.open(WINDOW_FLAG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+                try:
+                    os.fchmod(descriptor, 0o644)
+                    os.write(descriptor, str(int(time.time())).encode())
+                finally:
+                    os.close(descriptor)
+            else:
+                os.unlink(WINDOW_FLAG)
+        except OSError:
+            pass
 
     def status(self):
         with self.guard:

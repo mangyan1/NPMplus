@@ -342,6 +342,54 @@ const read = (path) => {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Rule 12: the appsec restart-window LAN exemption stays window-scoped. The
+// owner-approved design exempts LAN clients from the bouncer's fail-closed
+// appsec deny ONLY while the host daemon reports the restart window: the flag
+// is written on 'running' transitions and removed on every other one, a
+// restarted daemon clears a window it did not start, the bouncer consults the
+// module only inside the appsec-failure branch, and the module expires the
+// flag by age so a crashed daemon cannot leave a standing exemption. The
+// exemption key is the caller-supplied IP ($remote_addr after realip), never
+// a request header. Any of these drifting turns a ~90s operator-window
+// exemption into a permanent bypass of the WAF fail-closed posture.
+// ---------------------------------------------------------------------------
+{
+	const installer = read("setup-npmplus.sh");
+	const windowModule = read("rootfs/usr/local/share/lua/5.1/npmplus_window.lua");
+	const instrument = read("rootfs/usr/local/bin/instrument-crowdsec-window.py");
+	const dockerfile = read("Dockerfile");
+	if (installer === null || windowModule === null || instrument === null || dockerfile === null) {
+		fail("window-exemption", "the restart-window exemption files went missing");
+	} else {
+		const sync = installer.match(/def sync_window_flag\(self\):([\s\S]*?)(?=\n    def |\n[A-Za-z]|$)/);
+		if (sync === null) {
+			fail("window-exemption", "the daemon lost its single window-flag sync point");
+		} else {
+			if (!/if self\.state == 'running':[\s\S]*os\.open\(WINDOW_FLAG/.test(sync[1]))
+				fail("window-exemption", "the daemon writes the window flag outside the running state");
+			if (!/os\.unlink\(WINDOW_FLAG\)/.test(sync[1]))
+				fail("window-exemption", "the daemon stopped removing the window flag on non-running transitions");
+		}
+		if (!/self\.sync_window_flag\(\)/.test(installer))
+			fail("window-exemption", "save() no longer syncs the window flag (transitions drift from the bouncer's signal)");
+		if ((installer.match(/os\.unlink\(WINDOW_FLAG\)/g) || []).length < 2)
+			fail("window-exemption", "a restarted daemon no longer clears a stale running window flag");
+		if (!windowModule.includes("/run/npmplus-crs-control/appsec-window"))
+			fail("window-exemption", "the window module no longer reads the daemon's flag path");
+		if (!/WINDOW_MAX/.test(windowModule) || !/age <= WINDOW_MAX/.test(windowModule))
+			fail("window-exemption", "the window module lost its age-based expiry (a crashed daemon could leave a standing exemption)");
+		if (/ngx\.var\./.test(windowModule))
+			fail("window-exemption", "the window module reads request variables; the exemption key must stay the caller-supplied IP");
+		if (!/count\(anchor\) != 1/.test(instrument))
+			fail("window-exemption", "the bouncer patch is no longer fail-loud on anchor drift");
+		if (!/exempt\(ip\)[\s\S]*?return true, "allow", 200[\s\S]*?return ok, remediation, status_code/.test(instrument))
+			fail("window-exemption", "the exemption no longer sits inside the appsec-failure branch, before the fail-closed return");
+		if (!dockerfile.includes("instrument-crowdsec-window.py"))
+			fail("window-exemption", "the image build no longer applies the window-exemption patch");
+	}
+}
+
 if (failures.length > 0) {
 	console.error("security invariant violations:");
 	for (const failure of failures) {
