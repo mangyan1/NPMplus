@@ -11,7 +11,7 @@ set -euo pipefail
 
 # bump this on every meaningful change - the script compares it against the
 # copy on github at startup and tells the operator when theirs is stale
-SCRIPT_VERSION="1.89"
+SCRIPT_VERSION="1.90"
 
 DATA_DIR="/opt/npmplus"
 CROWDSEC_DIR="/opt/crowdsec"
@@ -151,14 +151,20 @@ crowdsec_in_compose() {
 }
 
 # Healthcheck run INSIDE the crowdsec container (the container-side mount is
-# always /opt/npmplus/nginx/logs). LAPI up AND the tailed logs actually
-# readable: an agent that cannot read them must go red, never rot silently.
-# Deliberately NO globbing or [ -r ] probes: for the container's uid 0 a
-# directory can report readable/searchable while open() is still denied
-# (observed live), so enumeration-based checks pass while the agent is blind;
-# start.sh and nginx guarantee both files exist once the app booted, and the
-# healthcheck's 120s start_period covers that boot race.
-CROWDSEC_LOG_TEST='cscli lapi status >/dev/null 2>&1 && head -c1 /opt/npmplus/nginx/logs/access.log >/dev/null 2>&1 && head -c1 /opt/npmplus/nginx/logs/error.log >/dev/null 2>&1'
+# always /opt/npmplus/nginx/logs). LAPI up AND the appsec listener (7422)
+# accepting AND the tailed logs actually readable: an agent that cannot read
+# them must go red, never rot silently; an appsec listener that is not yet up
+# must also go red, because the lua bouncer's fail-closed deny path turns every
+# request into a 403 while the listener is down (observed live: a bot-mode
+# switch restarts crowdsec and the admin's own dashboard requests are denied
+# for ~18s because the healthcheck passed at LAPI-up, ~33s before appsec was
+# listening). The 7422 probe uses nc -z (zero-I/O scan), which the crowdsec
+# image ships. Deliberately NO globbing or [ -r ] probes for the log files: for
+# the container's uid 0 a directory can report readable/searchable while
+# open() is still denied (observed live), so enumeration-based checks pass while
+# the agent is blind; start.sh and nginx guarantee both files exist once the app
+# booted, and the healthcheck's 120s start_period covers that boot race.
+CROWDSEC_LOG_TEST='cscli lapi status >/dev/null 2>&1 && nc -z 127.0.0.1 7422 >/dev/null 2>&1 && head -c1 /opt/npmplus/nginx/logs/access.log >/dev/null 2>&1 && head -c1 /opt/npmplus/nginx/logs/error.log >/dev/null 2>&1'
 
 remove_crs_control() {
 	systemctl disable --now npmplus-crs-control.socket npmplus-crs-control.service >/dev/null 2>&1 || true

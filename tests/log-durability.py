@@ -82,6 +82,19 @@ class HealthcheckProbe(unittest.TestCase):
         self.assertNotIn('[ -r', probe)
         self.assertNotIn('*.log', probe)
 
+    def test_probe_checks_the_appsec_listener(self):
+        # The lua bouncer's fail-closed deny path turns every request into a
+        # 403 while the appsec listener (7422) is down. Observed live: a bot-mode
+        # switch restarts crowdsec and the admin's own dashboard requests are
+        # denied for ~18s because the healthcheck passed at LAPI-up, ~33s before
+        # appsec was listening. The probe must gate on 7422 so "healthy" means
+        # "the bouncer can actually reach appsec".
+        var = re.search(r"CROWDSEC_LOG_TEST='([^']+)'", SETUP)
+        self.assertIsNotNone(var, 'CROWDSEC_LOG_TEST missing')
+        probe = var.group(1)
+        self.assertIn('nc -z 127.0.0.1 7422', probe,
+                      'healthcheck must probe the appsec listener, not just LAPI')
+
     def test_all_three_compose_paths_emit_the_probe(self):
         # fresh-install generator, aux-hardening merge, --update rewrite.
         self.assertGreaterEqual(SETUP.count('CMD-SHELL'), 3)
