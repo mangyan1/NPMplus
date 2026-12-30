@@ -17,19 +17,20 @@ const status = (over: Partial<BotModeStatus> = {}): BotModeStatus => ({
 
 // The mode switch is a full CrowdSec container restart and the lua bouncer
 // denies every request (including the operator's dashboard) while appsec is
-// down — measured live at 39-44s. The daemon reports state=running for the
-// whole window, so the UI must show an honest countdown instead of letting
-// the operator click into dead 403s with no explanation.
+// down — the daemon's state=running window measured ~74s live (appsec-down
+// ~58s of it). The estimate carries margin over that; the daemon — not the
+// clock — ends the window, so the UI must show an honest countdown instead of
+// letting the operator click into dead 403s with no explanation.
 
 it("a running daemon starts a countdown of the documented window length", () => {
 	const plan = countdownPlan(status({ state: "running" }), 1_000, 0);
 	assert.equal(plan.active, true);
-	assert.equal(plan.seconds, 60);
+	assert.equal(plan.seconds, 90);
 });
 
 it("the countdown ticks down with elapsed time and stops at one second", () => {
-	assert.equal(countdownPlan(status({ state: "running" }), 1_000, 15_000).seconds, 46);
-	assert.equal(countdownPlan(status({ state: "running" }), 1_000, 60_000).seconds, 1);
+	assert.equal(countdownPlan(status({ state: "running" }), 1_000, 15_000).seconds, 76);
+	assert.equal(countdownPlan(status({ state: "running" }), 1_000, 90_000).seconds, 1);
 	// The daemon (not the clock) ends the window: past the estimate the plan
 	// stays active at one second instead of claiming success it cannot see.
 	assert.equal(countdownPlan(status({ state: "running" }), 1_000, 120_000).seconds, 1);

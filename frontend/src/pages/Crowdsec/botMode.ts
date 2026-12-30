@@ -29,11 +29,12 @@ export const helpIdFor = (mode: BotMode | null): string =>
 	mode === null ? "crowdsec.botmode.help.unknown" : `crowdsec.botmode.help.${mode}`;
 
 // A mode switch is a full CrowdSec container restart; while appsec is down the
-// lua bouncer denies every request (the operator's dashboard included).
-// Measured live at 39-44s, so the estimate carries a margin and the daemon —
-// not the clock — ends the window: past the estimate the countdown holds at
-// one second until state leaves "running".
-export const RESTART_WINDOW_SECONDS = 60;
+// lua bouncer denies every request (the operator's dashboard included). The
+// daemon's state=running window measured ~74s live (appsec-down ~58s of it),
+// so the estimate carries margin over that and the daemon — not the clock —
+// ends the window: past the estimate the countdown holds at one second until
+// state leaves "running".
+export const RESTART_WINDOW_SECONDS = 90;
 
 export interface CountdownPlan {
 	active: boolean;
