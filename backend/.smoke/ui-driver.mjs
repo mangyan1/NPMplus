@@ -516,8 +516,11 @@ const api = async (route, { rejectSession = false } = {}) => {
 		return answer(202, { accepted: true, state: "running" });
 	}
 	if (apiPath === "/crowdsec/bot-mode") {
-		// a real agent restart takes seconds; the fixture keeps reporting the
-		// old mode for 2.5s after acceptance so the pending state is observable
+		// a real agent restart takes tens of seconds; the fixture compresses the
+		// window to 2.5s so the pending state is observable in a browser test.
+		// state follows the daemon's contract exactly: "running" WHILE a switch
+		// is in flight, "idle" otherwise (the UI gates its restart countdown on
+		// this field, so an inverted fixture locks the Change button).
 		if (botModeTarget && Date.now() - botModeAppliedAt >= 2500) {
 			botModeCurrent = botModeTarget;
 			botModeTarget = null;
@@ -527,7 +530,7 @@ const api = async (route, { rejectSession = false } = {}) => {
 			eligible: true,
 			mode: botModeCurrent,
 			installed: botModeInstalled,
-			state: botModeTarget ? "idle" : "running",
+			state: botModeTarget ? "running" : "idle",
 			retry_after: 0,
 		});
 	}
@@ -1311,11 +1314,14 @@ check(
 await shot("bot-mode-modal");
 await modeModal.getByLabel(/^Strict/u).check();
 // The fixture can confirm the change between two paints, so the pending line
-// is observed continuously rather than asserted at one arbitrary moment.
+// is observed continuously rather than asserted at one arbitrary moment. The
+// restart countdown banner (state=running on the wire) gets the same treatment.
 await page.evaluate(() => {
 	globalThis.__sawPending = false;
+	globalThis.__sawCountdown = false;
 	const interval = setInterval(() => {
 		if (document.body.innerText.includes("Applying Strict…")) globalThis.__sawPending = true;
+		if (document.body.innerText.includes("Restarting the agent")) globalThis.__sawCountdown = true;
 	}, 50);
 	setTimeout(() => clearInterval(interval), 10000);
 });
@@ -1327,6 +1333,10 @@ await page.waitForFunction(() => document.body.innerText.includes("rejects chall
 check(
 	"the pending line named the requested mode while applying",
 	await page.evaluate(() => globalThis.__sawPending === true),
+);
+check(
+	"the restart countdown banner showed while the daemon reported running",
+	await page.evaluate(() => globalThis.__sawCountdown === true),
 );
 await shot("bot-mode-applying");
 check("the badge follows the daemon after apply", (await modeBadge.textContent())?.trim() === "Strict");
