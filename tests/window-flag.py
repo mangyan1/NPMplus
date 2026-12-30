@@ -91,6 +91,21 @@ class WindowFlagTests(unittest.TestCase):
         control.save()
         self.assertFalse(self.module.WINDOW_FLAG.exists())
 
+    def test_service_unit_allows_writes_to_the_flag_directory(self):
+        # ProtectSystem=strict makes every path outside ReadWritePaths
+        # read-only for the service. The daemon's flag write is best-effort
+        # (missing flag = fail closed), so a missing exemption here is silent:
+        # the window runs with the exemption permanently dead and nothing
+        # logs it. Proven live on the eval VM (EROFS swallowed, 88 denies,
+        # zero exemptions) -- the unit template must name the flag directory.
+        unit = re.search(
+            r"write_root_file /etc/systemd/system/npmplus-crs-control\.service 0644 <<'EOF'\n(.*?)\nEOF",
+            SOURCE, re.S).group(1)
+        self.assertIn('ProtectSystem=strict', unit)
+        readable = re.search(r'^ReadWritePaths=(.*)$', unit, re.M).group(1).split()
+        self.assertIn('/run/npmplus-crs-control', readable,
+                      'the sandbox would make the window flag write fail read-only')
+
     def test_full_cycle_leaves_no_residue_in_the_control_directory(self):
         self.control.state = 'running'
         self.control.save()
