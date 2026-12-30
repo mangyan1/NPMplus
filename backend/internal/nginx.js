@@ -318,10 +318,7 @@ const internalNginx = {
 				} else {
 					location.ssl_forced = host.ssl_forced;
 				}
-				const provider =
-					location.npmplus_auth_request === "authentik-send-basic-auth"
-						? "authentik"
-						: location.npmplus_auth_request;
+				const provider = location.npmplus_auth_request?.replace("-send-basic-auth", "");
 				if (authRequestProviders.includes(provider)) host[`create_${provider}_locations`] = true;
 			}
 
@@ -332,8 +329,7 @@ const internalNginx = {
 			let effectiveUpstream = "";
 
 			if (
-				(host.npmplus_auth_request === provider ||
-					(provider === "authentik" && host.npmplus_auth_request === "authentik-send-basic-auth")) &&
+				host.npmplus_auth_request?.replace("-send-basic-auth", "") === provider &&
 				utils.isValidAuthRequestUpstream(host.npmplus_auth_request_upstream)
 			) {
 				effectiveUpstream = host.npmplus_auth_request_upstream;
@@ -341,9 +337,7 @@ const internalNginx = {
 				for (const location of originalLocations) {
 					if (
 						location.enabled !== false &&
-						(location.npmplus_auth_request === provider ||
-							(provider === "authentik" &&
-								location.npmplus_auth_request === "authentik-send-basic-auth")) &&
+						location.npmplus_auth_request?.replace("-send-basic-auth", "") === provider &&
 						utils.isValidAuthRequestUpstream(location.npmplus_auth_request_upstream)
 					) {
 						effectiveUpstream = location.npmplus_auth_request_upstream;
@@ -368,8 +362,7 @@ const internalNginx = {
 			// whole instance (issue #163) - fail this host instead with a clear reason.
 			for (const provider of authRequestProviders) {
 				const selected =
-					host.npmplus_auth_request === provider ||
-					(provider === "authentik" && host.npmplus_auth_request === "authentik-send-basic-auth") ||
+					host.npmplus_auth_request?.replace("-send-basic-auth", "") === provider ||
 					host[`create_${provider}_locations`] === true;
 				if (selected && host[`auth_request_${provider}_zone_size`] === undefined) {
 					throw new errs.ValidationError(

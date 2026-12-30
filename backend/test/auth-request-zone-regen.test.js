@@ -84,3 +84,56 @@ it("computes the auth-request zone size without the locations relation (issue #1
 		else process.env.AUTH_REQUEST_TINYAUTH_UPSTREAM = saved;
 	}
 });
+
+// Upstream 39024526 generalised the "-send-basic-auth" suffix from an
+// authentik-only special case to every provider. The issue #163 guard has to
+// follow it: a host selecting tinyauth-send-basic-auth with no resolvable
+// upstream would otherwise render `zone auth_request_tinyauth_<id> k;` with an
+// empty size and break nginx -t for the whole instance.
+it("fails loudly for tinyauth-send-basic-auth with no upstream (generalised guard)", async () => {
+	await withoutEnv("AUTH_REQUEST_TINYAUTH_UPSTREAM", async () => {
+		await assert.rejects(
+			internalNginx.generateConfig("proxy_host", fixture({ npmplus_auth_request: "tinyauth-send-basic-auth" })),
+			(err) => {
+				assert.match(String(err.message), envVarPattern);
+				return true;
+			},
+		);
+	});
+});
+
+// A location-bearing host also computes the FORWARD upstream zone size, which
+// reads /proc/self/smaps; POSIX-only for that reason (same as the test below).
+it("fails loudly for a location-level tinyauth-send-basic-auth with no upstream", {
+	skip: os.name !== "posix",
+}, async () => {
+	await withoutEnv("AUTH_REQUEST_TINYAUTH_UPSTREAM", async () => {
+		await assert.rejects(
+			internalNginx.generateConfig(
+				"proxy_host",
+				fixture({
+					npmplus_auth_request: "none",
+					locations: [
+						{
+							id: 911,
+							created_on: "2026-01-01 00:00:00",
+							modified_on: "2026-01-01 00:00:00",
+							enabled: true,
+							path: "/send-basic-auth",
+							forward_scheme: "http",
+							forward_host: "127.0.0.1",
+							forward_port: 8080,
+							npmplus_auth_request: "tinyauth-send-basic-auth",
+							npmplus_auth_request_upstream: "",
+							access_lists: [],
+						},
+					],
+				}),
+			),
+			(err) => {
+				assert.match(String(err.message), envVarPattern);
+				return true;
+			},
+		);
+	});
+});

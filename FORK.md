@@ -1088,3 +1088,69 @@ content a clean "re-download" notice instead of a same-version hash block.
 Historical lines above (v1.62 builds, merge notes, decision records) are kept
 verbatim as the fork's decision log.
 
+## Upstream merge resolution notes (December 29)
+
+This reconciliation incorporates upstream `598246eb` (issue #187, which named
+`3a13c8a7`; upstream moved again before the merge ran, so the merge base is
+`3cf72712`). `git cherry` classed ten upstream commits: three were already
+patch-equivalent in the fork (the two lua pins and the voidauth fix) and seven
+were genuinely new. The reconciliation is a regular merge commit on
+`fix/upstream-sync-20261229`; never squash or rebase it.
+
+Adopted from upstream: the `error_page auth_request <code>` behaviour
+(`a138bd27`) with its new `patches/nginx/13-error-page-auth-request.patch` -
+the fork and upstream pin the same nginx commit `e9b917e3`, so the patch
+applies unchanged, and `git apply /src/patches/nginx/*.patch` is a glob so the
+new file needs no Dockerfile edit. The tinyauth Authorization change
+(`39024526`, owner-approved as a security-behavior adoption) generalises the
+`-send-basic-auth` suffix from an authentik-only special case to every
+provider; the `tinyauth-send-basic-auth` value was added to both schema enums,
+the two location templates and the two frontend selects. `create-pull-request`
+moved to v8.1.5 across all six workflow sites and `actions.lock` was repaired
+to match (the lock carried a stale v8.1.3 entry and no v8.1.5 entry at all;
+`gh actions-lock --no-fix` now reports all 18 workflows valid). The template
+version `TV` moved 26 -> 27 because template bytes changed, so existing
+installs regenerate on update.
+
+The tinyauth generalisation required one fork-side correction. The fork's
+issue #163 fail-loud guard recognised only `authentik-send-basic-auth`; once
+the suffix became universal, a host selecting `tinyauth-send-basic-auth` with
+no resolvable upstream would have slipped past the guard and rendered
+`zone auth_request_tinyauth_<id> k;` with an empty size - the exact nginx -t
+failure #163 exists to prevent, now reachable through a second door. The
+guard was generalised to the same `.replace("-send-basic-auth", "")` form and
+two regression tests were added to `test/auth-request-zone-regen.test.js`;
+both were confirmed RED against the authentik-only guard before the fix and
+GREEN after. The location-level test is POSIX-only because a location-bearing
+host also computes the forward upstream zone size, which reads
+`/proc/self/smaps`.
+
+Kept deliberately fork-side: the `isValidAuthRequestUpstream` scheme-and-path
+validation on both the host and location upstream (upstream's side is a bare
+truthiness check), the hoisted provider loop that computes auth-request zone
+sizes outside the `host.locations` guard (#163), the `environment-hash.js`
+refuse-startup fingerprint in `envs.sh` (upstream reverted to the inline
+shell hash), the read-only digest-pinned `caddy-fmt` verification step
+(upstream's auto-committing `--overwrite` plus PR-opening variant would need
+`contents: write`), and the `fetch-retry.sh` wrapper plus the
+`steps.update.outputs.available == 'true'` guard in `dependency-updates.yml`.
+
+Rejected from upstream: every dependency bump in `f8fa5ac9`, `e5df483c` and
+`30b18e2c` - the fork keeps its tested lockfiles under the 7-day quarantine and
+renovate ages bumps in (the fork had already adopted liquidjs 10.31.2,
+swagger-parser 13.1.1 and react-query 5.109.0 in `04fef3ff`); the unused
+`ARG LUA_LIB_DIR` (the fork hardcodes the lua path); and upstream's README
+auth_request examples section, which this fork's rewritten README does not
+carry and which still documents Anubis. Anubis stays fully removed: both
+template conflicts re-offered the `npmplus_auth_request == "anubis"` blocks
+and the fork side won, verified by a repo-wide grep returning nothing.
+
+Verification for this reconciliation: backend 260 tests / 224 pass / 0 fail /
+36 platform-skips, `tests/security-invariants.mjs` ok, frontend 40/40 tests,
+`tsc --noEmit` clean, production Vite build ok, Biome clean on the LF state of
+every changed file (the Windows checkout reports CRLF artifacts; the Linux CI
+lint gate is the arbiter), JSON/YAML valid, `bash -n` on `envs.sh`, and
+`gh actions-lock --no-fix` reporting all 18 workflows valid. These local
+results do not replace a real VM update/reboot test: the `error_page
+auth_request` change alters nginx runtime behaviour and needs an eval-VM
+cycle before it is trusted in the alpha trial.

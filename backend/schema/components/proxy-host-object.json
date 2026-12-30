@@ -114,6 +114,7 @@
 			"enum": [
 				"none",
 				"tinyauth",
+				"tinyauth-send-basic-auth",
 				"oauth2proxy",
 				"voidauth",
 				"authelia",
@@ -251,6 +252,7 @@
 							"global",
 							"none",
 							"tinyauth",
+							"tinyauth-send-basic-auth",
 							"oauth2proxy",
 							"voidauth",
 							"authelia",
