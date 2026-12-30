@@ -1150,7 +1150,22 @@ Verification for this reconciliation: backend 260 tests / 224 pass / 0 fail /
 `tsc --noEmit` clean, production Vite build ok, Biome clean on the LF state of
 every changed file (the Windows checkout reports CRLF artifacts; the Linux CI
 lint gate is the arbiter), JSON/YAML valid, `bash -n` on `envs.sh`, and
-`gh actions-lock --no-fix` reporting all 18 workflows valid. These local
-results do not replace a real VM update/reboot test: the `error_page
-auth_request` change alters nginx runtime behaviour and needs an eval-VM
-cycle before it is trusted in the alpha trial.
+`gh actions-lock --no-fix` reporting all 18 workflows valid.
+That gap is now closed. The eval-VM cycle (non-destructive, no wipe)
+ran on develop@b713bd60 (image digest `sha256:05d9a7e8...`, its OCI
+revision label verified against the on-box image BEFORE pinning): healthy in
+36s, zero anubis surface, functional suite 42/42.
+
+`error_page auth_request` was proven on the SHIPPED binary by an A/B inside an
+isolated second nginx instance on its own unix socket - with the directive a 401
+auth subrequest becomes a 302 to the redirect target, and the control location
+without it stays 401 - rather than by weakening the box's AppSec posture to get
+past the bot challenge. The directive is live in the rendered product at the
+goaccess location with the fork's `$npmplus_goaccess_csp` hardening intact.
+
+The generalised `tinyauth-send-basic-auth` provider was proven end-to-end (31/31):
+the auth_request zone resolves to a real size (the empty-size `nginx -t` emerg
+class from issue #163), the variant adds `auth_request_set $tinyauth_authorization`
++ `proxy_set_header Authorization` while plain `tinyauth` correctly does not, and
+the fail-loud guard still rejects the provider when no upstream resolves (400)
+with the previous conf left byte-intact.
