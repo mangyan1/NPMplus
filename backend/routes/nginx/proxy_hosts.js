@@ -85,6 +85,10 @@ router
 		});
 		const row = await internalProxyHost.get(res.locals.access, {
 			id: Number.parseInt(data.host_id, 10),
+			// the edit dialog preselects the attached lists from these two
+			// relations (issue #188); without the expand the payload carries
+			// neither key and the form throws before it can render.
+			expand: ["access_lists", "locations.access_lists"],
 		});
 		res.status(200).send(internalProxyHostAccessList.maskAccessListItems(row));
 	})

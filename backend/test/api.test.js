@@ -478,6 +478,76 @@ it("proxy host CRUD round-trips through nginx config generation", {
 	assert.ok(!cleared.body.some((row) => row.id === hostId));
 });
 
+// Issue #188: the edit dialog preselects the attached access lists from
+// data.accessLists and data.locations[].accessLists. A single-host fetch that
+// omits the expand answers a payload with neither key, so the form throws
+// before it renders and the host cannot be edited at all. The rows are seeded
+// directly (the GET route generates no nginx config) to keep this contract
+// test off the POSIX-only config-generation path.
+it("the single proxy-host payload carries the access-list relations the edit form reads", async () => {
+	const db = await getInstance();
+	const { default: ProxyHost } = await import("../models/proxy_host.js");
+	const { default: AccessList } = await import("../models/access_list.js");
+	const { default: Location } = await import("../models/location.js");
+	const { default: User } = await import("../models/user.js");
+
+	const admin = await User.query().where("email", ADMIN_EMAIL).first();
+	assert.ok(admin, "admin fixture user missing");
+
+	const list = await AccessList.query().insert({
+		owner_user_id: admin.id,
+		name: "edit-contract-acl",
+		items: [],
+		clients: [],
+	});
+	const host = await ProxyHost.query().insert({
+		owner_user_id: admin.id,
+		domain_names: ["edit-contract.example.com"],
+		forward_scheme: "http",
+		forward_host: "127.0.0.1",
+		forward_port: 8080,
+		meta: {},
+	});
+	const location = await Location.query().insert({
+		proxy_host_id: host.id,
+		path: "/edit-contract",
+		forward_scheme: "http",
+		forward_host: "127.0.0.1",
+		forward_port: 8080,
+	});
+	await db("npmplus_proxy_host_access_list").insert([
+		{ proxy_host_id: host.id, access_list_id: list.id, location_id: 0, position: 0 },
+		{ proxy_host_id: host.id, access_list_id: list.id, location_id: location.id, position: 0 },
+	]);
+
+	const res = await api("GET", `/api/nginx/proxy-hosts/${host.id}`, { cookie: adminCookie });
+	assert.equal(res.status, 200, res.text);
+
+	assert.ok(Array.isArray(res.body.access_lists), `host access_lists missing: ${res.text}`);
+	assert.deepEqual(
+		res.body.access_lists.map((row) => row.id),
+		[list.id],
+	);
+
+	assert.ok(Array.isArray(res.body.locations), "locations missing");
+	assert.equal(res.body.locations.length, 1);
+	assert.ok(
+		Array.isArray(res.body.locations[0].access_lists),
+		`location access_lists missing: ${JSON.stringify(res.body.locations[0])}`,
+	);
+	assert.deepEqual(
+		res.body.locations[0].access_lists.map((row) => row.id),
+		[list.id],
+	);
+
+	// the edit form only needs ids; credentials stay masked on the wire
+	for (const row of [...res.body.access_lists, ...res.body.locations[0].access_lists]) {
+		for (const item of row.items ?? []) {
+			assert.equal(item.password, "", "access-list password leaked on the single-host payload");
+		}
+	}
+});
+
 // --- access-list attach ownership (IDOR) ---
 //
 // A delegated manager must not be able to attach another user's access list
