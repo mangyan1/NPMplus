@@ -2,7 +2,7 @@ minimumReleaseAge: 10080
 overrides:
   'source-map-js@<1.2.2': 1.2.2 # CVE-2026-93749
   'decode-uri-component@<0.5.1': 0.5.1 # GHSA-qr28-fpjm-wq7f
-  'minimatch@<11.0.13': 11.0.13 # CVE-2026-140006, CVE-2026-140008
+  'minimatch@<11.0.25': 11.0.25 # CVE-2026-140006, CVE-2026-140008, CVE-2026-162207
 # Exact versions already present in the reviewed lockfile when quarantine was enabled.
 minimumReleaseAgeExclude:
   - '@jridgewell/sourcemap-codec@1.6.0'
@@ -12,6 +12,8 @@ minimumReleaseAgeExclude:
   - query-string@9.5.1 # reviewed lockfile exception; remove after this version ages past the policy window
   - '@tanstack/react-query@5.109.0' # owner-approved 2026-12-28, upstream sync bump; ages out of the window 2027-01-03
   - '@tanstack/query-core@5.109.0' # transitive of the above; same owner approval
+  - 'minimatch@11.0.25' # owner-approved 2026-12-30, CVE-2026-162207 floor; ages out of the window 2027-01-01
+  - '@isaacs/nonrecursive-glob-match@1.1.13' # transitive of the minimatch floor; same owner approval
 minimumReleaseAgeExcludePrune: true
 allowBuilds:
   '@parcel/watcher': false
