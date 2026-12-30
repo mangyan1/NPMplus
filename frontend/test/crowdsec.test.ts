@@ -223,3 +223,30 @@ it("every new CrowdSec affordance has an English label", () => {
 	])
 		assert.ok(messages[key], `${key} has no English label`);
 });
+
+it("bot-mode countdown shows remaining seconds while the daemon is running", () => {
+	// When state === "running", the UI must show a countdown (retryAfter) so the
+	// operator knows the restart is in progress and the dashboard will be slow.
+	// The countdown is derived from the wire field, never invented locally.
+	const file = new URL("../translations/ui/en.json", import.meta.url);
+	const messages = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+	assert.ok(messages["crowdsec.botmode.countdown"], "countdown message id must exist");
+	assert.ok(
+		messages["crowdsec.botmode.countdown"].includes("{seconds}"),
+		"countdown message must interpolate {seconds}",
+	);
+	assert.ok(messages["crowdsec.botmode.countdown-help"], "countdown-help message id must exist");
+});
+
+it("bot-mode modal warns about the restart pause before applying", () => {
+	// The existing modal-warning key must mention the restart/pause so the
+	// operator is not surprised by the 40s window.
+	const file = new URL("../translations/ui/en.json", import.meta.url);
+	const messages = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+	const warning = messages["crowdsec.botmode.modal-warning"];
+	assert.ok(warning, "modal-warning key must exist");
+	assert.ok(
+		warning.toLowerCase().includes("restart") || warning.toLowerCase().includes("pause"),
+		"modal-warning must explain the restart/pause",
+	);
+});

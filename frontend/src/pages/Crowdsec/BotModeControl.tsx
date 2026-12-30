@@ -6,7 +6,7 @@ import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
 import { BOT_MODES, type BotMode, getCrowdsecBotMode, setCrowdsecBotMode } from "src/api/backend";
 import { intl, T } from "src/locale";
-import { applyPhase, helpIdFor, modeBadgeClass } from "./botMode";
+import { applyPhase, countdownPlan, helpIdFor, modeBadgeClass } from "./botMode";
 
 // The mode selector follows the exact idiom of the CRS observation control
 // above it in this tab: server truth on a poll, a confirm modal for the only
@@ -17,6 +17,11 @@ const BotModeControl = () => {
 	const [requested, setRequested] = useState<BotMode | null>(null);
 	const [confirm, setConfirm] = useState(false);
 	const [picked, setPicked] = useState<BotMode | null>(null);
+	// Wall-clock anchor for the restart countdown: set the first time this tab
+	// observes state=running, cleared when the daemon leaves it. The estimate
+	// only shapes the displayed seconds; the daemon's state ends the window.
+	const [runningAt, setRunningAt] = useState<number | null>(null);
+	const [now, setNow] = useState(() => Date.now());
 	const status = useQuery({
 		queryKey: ["crowdsec-bot-mode"],
 		queryFn: ({ signal }) => getCrowdsecBotMode(signal),
@@ -34,6 +39,23 @@ const BotModeControl = () => {
 	const data = status.data;
 	const fresh = !status.isError && !status.isRefetchError;
 	const phase = !fresh ? "unavailable" : applyPhase(data, requested);
+	// Track the running window from daemon truth: anchor on the first observed
+	// "running", drop the anchor when it leaves. A 1s tick drives the countdown
+	// display only — no local timer can end or extend the window.
+	useEffect(() => {
+		if (data?.state === "running") {
+			setRunningAt((prev) => prev ?? Date.now());
+			return;
+		}
+		setRunningAt(null);
+	}, [data?.state]);
+	useEffect(() => {
+		if (runningAt === null) return;
+		setNow(Date.now());
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, [runningAt]);
+	const countdown = countdownPlan(data, runningAt, now);
 	// The pending label ends on daemon truth, not on a timer: once the answer
 	// agrees (or openly fails) the session-local intent is dropped.
 	useEffect(() => {
@@ -46,6 +68,7 @@ const BotModeControl = () => {
 		data.eligible &&
 		data.mode !== null &&
 		phase !== "applying" &&
+		!countdown.active &&
 		!change.isPending;
 	const modeName = (mode: BotMode | null) =>
 		mode === null ? "—" : intl.formatMessage({ id: `crowdsec.botmode.name.${mode}` });
@@ -114,6 +137,19 @@ const BotModeControl = () => {
 			{showFailedAlert && (
 				<Alert variant="danger" className="mb-0">
 					<T id={`crowdsec.botmode.${phase}`} />
+				</Alert>
+			)}
+			{countdown.active && (
+				<Alert variant="info" className="d-flex align-items-center gap-3" role="status" aria-live="polite">
+					<div className="spinner-border spinner-border-sm text-info flex-shrink-0" aria-hidden="true" />
+					<div>
+						<strong>
+							{intl.formatMessage({ id: "crowdsec.botmode.countdown" }, { seconds: countdown.seconds })}
+						</strong>
+						<div className="small text-secondary">
+							<T id="crowdsec.botmode.countdown-help" />
+						</div>
+					</div>
 				</Alert>
 			)}
 			<Modal

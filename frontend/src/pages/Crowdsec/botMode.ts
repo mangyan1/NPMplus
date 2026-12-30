@@ -28,6 +28,29 @@ export const modeBadgeClass = (mode: BotMode | null): string =>
 export const helpIdFor = (mode: BotMode | null): string =>
 	mode === null ? "crowdsec.botmode.help.unknown" : `crowdsec.botmode.help.${mode}`;
 
+// A mode switch is a full CrowdSec container restart; while appsec is down the
+// lua bouncer denies every request (the operator's dashboard included).
+// Measured live at 39-44s, so the estimate carries a margin and the daemon —
+// not the clock — ends the window: past the estimate the countdown holds at
+// one second until state leaves "running".
+export const RESTART_WINDOW_SECONDS = 60;
+
+export interface CountdownPlan {
+	active: boolean;
+	seconds: number;
+}
+
+export const countdownPlan = (
+	status: BotModeStatus | undefined,
+	startedAt: number | null,
+	now: number,
+): CountdownPlan => {
+	if (status?.available !== true || !status.eligible || status.state !== "running" || startedAt === null)
+		return { active: false, seconds: 0 };
+	const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
+	return { active: true, seconds: Math.max(1, RESTART_WINDOW_SECONDS - elapsed) };
+};
+
 // `requested` is the mode the operator just applied in this browser session;
 // it is intentionally weak state (lost on reload) — the daemon's own
 // state/mode decide when the pending UI ends and whether it ended in failure.
